@@ -919,11 +919,24 @@ void* create_user_kern_stack(uint32* ptr_user_page_directory)
 	//TODO: [PROJECT'26.GM#3] FAULT HANDLER I - [10] create_user_kern_stack
 	//Your code is here
 	//Comment the following line
-	panic("create_user_kern_stack() is not implemented yet...!!");
+	//panic("create_user_kern_stack() is not implemented yet...!!");
 
 	//allocate space for the user kernel stack.
 	//remember to leave its bottom page as a GUARD PAGE (i.e. not mapped)
 	//return a pointer to the start of the allocated space (including the GUARD PAGE)
+
+	//Allocate the whole stack from the kernel heap (all its pages are mapped).
+	//The kernel heap tables are shared by all environments, so the stack is visible in the address space of any of them
+	void *kstack = kmalloc(KERNEL_STACK_SIZE);
+	if (kstack == NULL)
+	{
+		panic("create_user_kern_stack: NOT ENOUGH KERNEL HEAP SPACE");
+	}
+
+	//GUARD PAGE: mark its bottom page as NOT PRESENT but keep its frame (i.e. DON'T unmap it)
+	pt_set_page_permissions(ptr_user_page_directory, (uint32)kstack, 0, PERM_PRESENT);
+
+	return kstack;
 #endif
 }
 

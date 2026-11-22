@@ -171,6 +171,17 @@ void fault_handler(struct Trapframe *tf)
 			//(e.g. pointing to unmarked user heap page, kernel or wrong access rights),
 			//your code is here
 
+			//The directory entry is present here, so the table of fault_va exists
+			int fault_perms = pt_get_page_permissions(faulted_env->env_page_directory, fault_va);
+			if (CHECK_IF_KERNEL_ADDRESS(fault_va) ||												//[1] pointing to kernel
+				(fault_va >= USER_HEAP_START && fault_va < USER_HEAP_MAX && (fault_perms & PERM_UHPAGE) == 0) ||	//[2] unmarked user heap page
+				((fault_perms & PERM_PRESENT) && !(fault_perms & PERM_WRITEABLE)))				//[3] existing page with read-only permissions
+			{
+				//Invalid pointer: reject it by exiting the process (without harming the kernel or other processes)
+				//env_exit() doesn't return to the faulted code
+				env_exit();
+			}
+
 
 			/*============================================================================================*/
 		}
@@ -273,7 +284,47 @@ void page_fault_handler(struct Env * faulted_env, uint32 fault_va)
 			//TODO: [PROJECT'26.GM#3] FAULT HANDLER I - [12] Placement
 			//Your code is here
 			//Comment the following line
-			panic("page_fault_handler().FIFO PLACEMENT is not implemented yet...!!");
+			//panic("page_fault_handler().FIFO PLACEMENT is not implemented yet...!!");
+
+			uint32 page_va = ROUNDDOWN(fault_va, PAGE_SIZE);
+
+			//[1] Allocate space for the faulted page: allocate a frame and map it at the faulted page.
+			//It must be mapped BEFORE reading the page file, as pf_read_env_page() copies the page content to its virtual address
+			struct FrameInfo *ptr_frame_info = NULL;
+			allocate_frame(&ptr_frame_info);
+			map_frame(faulted_env->env_page_directory, ptr_frame_info, page_va, PERM_USER | PERM_WRITEABLE);
+
+			//[2] Read the faulted page from the page file to memory
+			int ret = pf_read_env_page(faulted_env, (void *)page_va);
+			if (ret == E_PAGE_NOT_EXIST_IN_PF)
+			{
+				//The page doesn't exist on the page file: it's OK only for a stack or a heap page
+				if ((page_va >= USER_HEAP_START && page_va < USER_HEAP_MAX) || (page_va >= USTACKBOTTOM && page_va < USTACKTOP))
+				{
+					//valid new page: initialize it by zeros
+					memset((void *)page_va, 0, PAGE_SIZE);
+				}
+				else
+				{
+					//Invalid page: free the allocated frame and reject it by exiting the process
+					//env_exit() doesn't return to the faulted code
+					unmap_frame(faulted_env->env_page_directory, page_va);
+					env_exit();
+				}
+			}
+
+			//[3] Reflect the changes in the working set: add the new element at the tail of the active list
+			struct WorkingSetElement *wse = env_page_ws_list_create_element(faulted_env, page_va);
+			LIST_INSERT_TAIL(&(faulted_env->page_WS_active_list), wse);
+			//page_last_WS_element points to the first element if the list becomes full, otherwise NULL
+			if (LIST_SIZE(&(faulted_env->page_WS_active_list)) == faulted_env->page_WS_max_size)
+			{
+				faulted_env->page_last_WS_element = LIST_FIRST(&(faulted_env->page_WS_active_list));
+			}
+			else
+			{
+				faulted_env->page_last_WS_element = NULL;
+			}
 		}
 		else if(isPageReplacmentAlgorithmLRU(PG_REP_LRU_LISTS_APPROX))
 		{

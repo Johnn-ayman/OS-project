@@ -685,7 +685,21 @@ void sched_set_starv_thresh(uint32 starvThresh)
 	//TODO: [PROJECT'26.IM#3] CPU SCHEDULING - [1] sched_set_starv_thresh
 	//Your code is here
 	//Comment the following line
-	panic("sched_set_starv_thresh() is not implemented yet...!!");
+	//panic("sched_set_starv_thresh() is not implemented yet...!!");
+
+	extern uint32 mlfq_starv_thresh;
+	bool lock_already_held = holding_kspinlock(&ProcessQueues.qlock);
+	if (!lock_already_held)
+	{
+		acquire_kspinlock(&ProcessQueues.qlock);
+	}
+	{
+		mlfq_starv_thresh = starvThresh;
+	}
+	if (!lock_already_held)
+	{
+		release_kspinlock(&ProcessQueues.qlock);
+	}
 }
 /************************************************************************************/
 

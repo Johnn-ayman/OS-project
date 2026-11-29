@@ -51,7 +51,6 @@ void acquire_sleeplock(struct sleeplock *lk)
 	//panic("acquire_sleeplock() is not implemented yet...!!");
 
 	acquire_kspinlock(&(lk->lk));
-	//while (not if): after waking up, the lock may have been taken by another process
 	while (lk->locked)
 	{
 		sleep(&(lk->chan), &(lk->lk));

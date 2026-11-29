@@ -168,7 +168,19 @@ void allocate_user_mem(struct Env* e, uint32 virtual_address, uint32 size)
 	//TODO: [PROJECT'26.IM#2] USER HEAP - [4] allocate_user_mem
 	//Your code is here
 	//Comment the following line
-	panic("allocate_user_mem() is not implemented yet...!!");
+	//panic("allocate_user_mem() is not implemented yet...!!");
+
+	uint32 start_va = ROUNDDOWN(virtual_address, PAGE_SIZE);
+	uint32 end_va = ROUNDUP(virtual_address + size, PAGE_SIZE);
+	for (uint32 va = start_va; va < end_va; va += PAGE_SIZE)
+	{
+		uint32 *ptr_table = NULL;
+		if (get_page_table(e->env_page_directory, va, &ptr_table) == TABLE_NOT_EXIST)
+		{
+			create_page_table(e->env_page_directory, va);
+		}
+		pt_set_page_permissions(e->env_page_directory, va, PERM_UHPAGE, 0);
+	}
 }
 
 //=====================================
@@ -179,7 +191,33 @@ void free_user_mem(struct Env* e, uint32 virtual_address, uint32 size)
 	//TODO: [PROJECT'26.IM#2] USER HEAP - [6] free_user_mem
 	//Your code is here
 	//Comment the following line
-	panic("free_user_mem() is not implemented yet...!!");
+	//panic("free_user_mem() is not implemented yet...!!");
+
+	uint32 start_va = ROUNDDOWN(virtual_address, PAGE_SIZE);
+	uint32 end_va = ROUNDUP(virtual_address + size, PAGE_SIZE);
+	for (uint32 va = start_va; va < end_va; va += PAGE_SIZE)
+	{
+		pf_remove_env_page(e, va);
+
+		uint32 *ptr_table = NULL;
+		get_page_table(e->env_page_directory, va, &ptr_table);
+		if (ptr_table == NULL)
+			continue;
+
+		if (get_frame_info(e->env_page_directory, va, &ptr_table) != NULL)
+		{
+			env_page_ws_invalidate(e, va);
+		}
+
+		pt_set_page_permissions(e->env_page_directory, va, 0, PERM_UHPAGE);
+	}
+
+#if USE_KHEAP
+	if (LIST_SIZE(&(e->page_WS_active_list)) == e->page_WS_max_size)
+		e->page_last_WS_element = LIST_FIRST(&(e->page_WS_active_list));
+	else
+		e->page_last_WS_element = NULL;
+#endif
 }
 
 //=====================================

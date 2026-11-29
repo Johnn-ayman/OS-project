@@ -45,8 +45,6 @@ void sleep(struct Channel *chan, struct kspinlock* lk)
 
 	struct Env *p = get_cpu_proc();
 
-	//Acquire the queues lock BEFORE releasing lk, so that no wakeup can slip in
-	//between releasing lk and putting this process in the channel queue
 	acquire_kspinlock(&ProcessQueues.qlock);
 	release_kspinlock(lk);
 
@@ -54,7 +52,6 @@ void sleep(struct Channel *chan, struct kspinlock* lk)
 	enqueue(&(chan->queue), p);
 	sched();
 
-	//Awakened: sched() returns while the queues lock is still held
 	release_kspinlock(&ProcessQueues.qlock);
 	acquire_kspinlock(lk);
 }
@@ -73,7 +70,6 @@ void wakeup_one(struct Channel *chan)
 	//Comment the following line
 	//panic("wakeup_one() is not implemented yet...!!");
 
-	//The callers may or may not hold the queues lock
 	bool lock_already_held = holding_kspinlock(&ProcessQueues.qlock);
 	if (!lock_already_held)
 	{
@@ -106,7 +102,6 @@ void wakeup_all(struct Channel *chan)
 	//Comment the following line
 	//panic("wakeup_all() is not implemented yet...!!");
 
-	//The callers may or may not hold the queues lock
 	bool lock_already_held = holding_kspinlock(&ProcessQueues.qlock);
 	if (!lock_already_held)
 	{

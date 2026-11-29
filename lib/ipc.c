@@ -16,9 +16,17 @@ int ipc_create_data_message(uint8 *data, uint16 length, struct Message* msg)
 	//TODO: [PROJECT'26.IM#4] IPC#1 - [1] ipc_create_data_message
 	//Your code is here
 	//Comment the following line
-	panic("ipc_create_data_message() is not implemented yet...!!");
+	//panic("ipc_create_data_message() is not implemented yet...!!");
 	//Note: msg is a return param (passed by reference)
 
+	if (msg == NULL || length > MSG_MAX_SIZE || (length > 0 && data == NULL))
+		return E_MB_INV_MSG;
+
+	msg->type = MSG_DATA;
+	memset(msg->data, 0, MSG_MAX_SIZE);
+	if (length > 0)
+		memcpy(msg->data, data, length);
+	msg->length = length;
 	return 0;
 }
 int ipc_send(uint32 destMailboxHandle, struct Message *msg)
@@ -26,24 +34,57 @@ int ipc_send(uint32 destMailboxHandle, struct Message *msg)
 	//TODO: [PROJECT'26.IM#4] IPC#1 - [4] ipc_send
 	//Your code is here
 	//Comment the following line
-	panic("ipc_send() is not implemented yet...!!");
+	//panic("ipc_send() is not implemented yet...!!");
 
+	if (msg == NULL)
+		return E_MB_OPER_FAILED;
+	if (msg->type == MSG_DATA && msg->length > MSG_MAX_SIZE)
+		return E_MB_OPER_FAILED;
+	if (msg->senderID != myEnv->env_id)
+		return E_MB_OPER_FAILED;
+
+	int ret = sys_ipc_send(destMailboxHandle, msg);
+	if (ret < 0)
+		panic("ipc_send: sys_ipc_send failed with error %d", ret);
+	return ret;
 }
 int ipc_receive(uint32 srcMailboxHandle, struct Message *msg)
 {
 	//TODO: [PROJECT'26.IM#4] IPC#1 - [6] ipc_receive
 	//Your code is here
 	//Comment the following line
-	panic("ipc_receive() is not implemented yet...!!");
+	//panic("ipc_receive() is not implemented yet...!!");
 
+	if (msg == NULL)
+		return E_MB_OPER_FAILED;
+	if (msg->length > MSG_MAX_SIZE)
+		return E_MB_OPER_FAILED;
+	if (msg->receiverID != myEnv->env_id && msg->receiverID != UINT_MAX)
+		return E_MB_OPER_FAILED;
+
+	int ret = sys_ipc_receive(srcMailboxHandle, msg);
+	if (ret < 0)
+		panic("ipc_receive: sys_ipc_receive failed with error %d", ret);
+	return ret;
 }
 int ipc_broadcast(uint32 destMailboxHandle, struct Message *msg)
 {
 	//TODO: [PROJECT'26.IM#5] IPC#2 - [6] ipc_broadcast
 	//Your code is here
 	//Comment the following line
-	panic("ipc_broadcast() is not implemented yet...!!");
+	//panic("ipc_broadcast() is not implemented yet...!!");
 
+	if (msg == NULL)
+		return E_MB_OPER_FAILED;
+	if (msg->type == MSG_DATA && msg->length > MSG_MAX_SIZE)
+		return E_MB_OPER_FAILED;
+	if (msg->senderID != myEnv->env_id || msg->receiverID != UINT_MAX)
+		return E_MB_OPER_FAILED;
+
+	int ret = sys_ipc_broadcast(destMailboxHandle, msg);
+	if (ret < 0)
+		panic("ipc_broadcast: sys_ipc_broadcast failed with error %d", ret);
+	return ret;
 }
 
 /******************************************************************************/

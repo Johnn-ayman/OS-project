@@ -101,40 +101,40 @@ int find_share(int32 ownerID, char* name)
 //==================================================================================//
 
 
-static int share_copy_name(const char * name, char * kname) {
-  uint32 start = (uint32)name;
-  if (name == NULL || CHECK_IF_KERNEL_ADDRESS(start))
+static int shrTakeName_hind(const char * usrName_hind, char * safeName_hind) {
+  uint32 nameAddr_hind = (uint32)usrName_hind;
+  if (usrName_hind == NULL || CHECK_IF_KERNEL_ADDRESS(nameAddr_hind))
     return -1;
-  uint32 avail = USER_TOP - start;
-  uint32 bound = (avail < NAMELEN) ? avail : NAMELEN;
-  uint32 len = strnlen(name, bound);
-  if (len == bound)
+  uint32 nameRoom_hind = USER_TOP - nameAddr_hind;
+  uint32 nameCap_hind = (nameRoom_hind < NAMELEN) ? nameRoom_hind : NAMELEN;
+  uint32 nameLen_hind = strnlen(usrName_hind, nameCap_hind);
+  if (nameLen_hind == nameCap_hind)
     return -1;
-  strncpy(kname, name, len);
-  kname[ len ] = '\0';
+  strncpy(safeName_hind, usrName_hind, nameLen_hind);
+  safeName_hind[ nameLen_hind ] = '\0';
 
   return 0;
 }
 
-static struct Share * share_find_by_id(int32 id) {
-  struct Share * share = NULL;
-  LIST_FOREACH(share, &(AllShares.shares_list), Share) {
-    if (share->ID == id)
-      return share;
+static struct Share * shrById_hind(int32 wantedId_hind) {
+  struct Share * hitShrIt_hind = NULL;
+  LIST_FOREACH(hitShrIt_hind, &(AllShares.shares_list), Share) {
+    if (hitShrIt_hind->ID == wantedId_hind)
+      return hitShrIt_hind;
   }
 
   return NULL;
 }
 
-static int share_user_int_writable(struct Env * e, uint32 p) {
-  const uint32 need = PERM_PRESENT | PERM_USER | PERM_WRITEABLE;
-  if (p == 0 || p > USER_TOP - sizeof(int))
+static int shrIntOk_hind(struct Env * chkEnv_hind, uint32 intAddr_hind) {
+  const uint32 needPerm_hind = PERM_PRESENT | PERM_USER | PERM_WRITEABLE;
+  if (intAddr_hind == 0 || intAddr_hind > USER_TOP - sizeof(int))
     return 0;
-  for (uint32 va = ROUNDDOWN(p, PAGE_SIZE); va <= ROUNDDOWN(p + sizeof(int) - 1, PAGE_SIZE); va += PAGE_SIZE) {
-    if ((e->env_page_directory[ PDX(va) ] & need) != need)
+  for (uint32 chkVAIt_hind = ROUNDDOWN(intAddr_hind, PAGE_SIZE); chkVAIt_hind <= ROUNDDOWN(intAddr_hind + sizeof(int) - 1, PAGE_SIZE); chkVAIt_hind += PAGE_SIZE) {
+    if ((chkEnv_hind->env_page_directory[ PDX(chkVAIt_hind) ] & needPerm_hind) != needPerm_hind)
       return 0;
-    int perm = pt_get_page_permissions(e->env_page_directory, va);
-    if (perm == -1 || ((uint32)perm & need) != need)
+    int chkPerm_hind = pt_get_page_permissions(chkEnv_hind->env_page_directory, chkVAIt_hind);
+    if (chkPerm_hind == -1 || ((uint32)chkPerm_hind & needPerm_hind) != needPerm_hind)
       return 0;
   }
 
@@ -156,28 +156,28 @@ struct Share* alloc_share(int32 ownerID, char* shareName, uint32 size, uint8 isW
 
   if (size == 0 || size > USER_HEAP_MAX - USER_HEAP_START || shareName == NULL)
     return NULL;
-  uint32 numPages = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
-  struct Share * share = kmalloc(sizeof(struct Share));
-  if (share == NULL)
+  uint32 alPgs_hind = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
+  struct Share * bornShr_hind = kmalloc(sizeof(struct Share));
+  if (bornShr_hind == NULL)
     return NULL;
-  struct FrameInfo ** frames = kmalloc(numPages * sizeof(struct FrameInfo *));
-  if (frames == NULL) {
-    kfree(share);
+  struct FrameInfo ** bornFrms_hind = kmalloc(alPgs_hind * sizeof(struct FrameInfo *));
+  if (bornFrms_hind == NULL) {
+    kfree(bornShr_hind);
     return NULL;
   }
-  memset(frames, 0, numPages * sizeof(struct FrameInfo *));
+  memset(bornFrms_hind, 0, alPgs_hind * sizeof(struct FrameInfo *));
 
-  memset(share, 0, sizeof(struct Share));
-  share->ownerID = ownerID;
-  strncpy(share->name, shareName, NAMELEN - 1);
-  share->size = size;
-  share->references = 1;
-  share->isWritable = isWritable;
-  share->framesStorage = frames;
-  share->handle = NULL;
-  share->ID = (int32)(((uint32)share) & 0x7FFFFFFF);
+  memset(bornShr_hind, 0, sizeof(struct Share));
+  bornShr_hind->ownerID = ownerID;
+  strncpy(bornShr_hind->name, shareName, NAMELEN - 1);
+  bornShr_hind->size = size;
+  bornShr_hind->references = 1;
+  bornShr_hind->isWritable = isWritable;
+  bornShr_hind->framesStorage = bornFrms_hind;
+  bornShr_hind->handle = NULL;
+  bornShr_hind->ID = (int32)(((uint32)bornShr_hind) & 0x7FFFFFFF);
 
-  return share;
+  return bornShr_hind;
 }
 
 
@@ -195,62 +195,62 @@ int create_shared_object(int32 ownerID, char* shareName, uint32 size, uint8 isWr
 
   if (myenv == NULL || ownerID != myenv->env_id)
     return E_NO_SHARE;
-  char kname[ NAMELEN ];
-  if (share_copy_name(shareName, kname) < 0)
+  char mkName_hind[ NAMELEN ];
+  if (shrTakeName_hind(shareName, mkName_hind) < 0)
     return E_NO_SHARE;
-  uint32 va = (uint32)virtual_address;
+  uint32 mkVA_hind = (uint32)virtual_address;
   if (size == 0 || size > USER_HEAP_MAX - USER_HEAP_START ||
-    (va & (PAGE_SIZE - 1)) != 0 || va < USER_HEAP_START || va >= USER_HEAP_MAX)
+    (mkVA_hind & (PAGE_SIZE - 1)) != 0 || mkVA_hind < USER_HEAP_START || mkVA_hind >= USER_HEAP_MAX)
     return E_NO_SHARE;
-  uint32 numPages = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
-  if (numPages > (USER_HEAP_MAX - va) / PAGE_SIZE)
+  uint32 mkPgs_hind = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
+  if (mkPgs_hind > (USER_HEAP_MAX - mkVA_hind) / PAGE_SIZE)
     return E_NO_SHARE;
-  for (uint32 i = 0; i < numPages; i++) {
-    uint32 pva = va + i * PAGE_SIZE;
-    uint32 pde = myenv->env_page_directory[ PDX(pva) ];
-    if (pde == 0)
+  for (uint32 mkChkIt_hind = 0; mkChkIt_hind < mkPgs_hind; mkChkIt_hind++) {
+    uint32 mkChkVA_hind = mkVA_hind + mkChkIt_hind * PAGE_SIZE;
+    uint32 mkPde_hind = myenv->env_page_directory[ PDX(mkChkVA_hind) ];
+    if (mkPde_hind == 0)
       continue;
-    if ((pde & PERM_PRESENT) == 0)
+    if ((mkPde_hind & PERM_PRESENT) == 0)
       return E_NO_SHARE;
-    uint32 * ptr_table = NULL;
-    if (get_frame_info(myenv->env_page_directory, pva, &ptr_table) != NULL)
+    uint32 * mkTbl_hind = NULL;
+    if (get_frame_info(myenv->env_page_directory, mkChkVA_hind, &mkTbl_hind) != NULL)
       return E_NO_SHARE;
   }
-  if (find_share(ownerID, kname) != E_SHARED_MEM_NOT_EXISTS)
+  if (find_share(ownerID, mkName_hind) != E_SHARED_MEM_NOT_EXISTS)
     return E_SHARED_MEM_EXISTS;
 
-  struct ShareHandle * handle = allocate_share_handle(myenv);
-  if (handle == NULL)
+  struct ShareHandle * mkHndl_hind = allocate_share_handle(myenv);
+  if (mkHndl_hind == NULL)
     return E_NO_SHARE_HANDLE;
-  struct Share * share = alloc_share(ownerID, kname, size, isWritable);
-  if (share == NULL) {
-    free_share_handle(myenv, handle);
+  struct Share * mkShr_hind = alloc_share(ownerID, mkName_hind, size, isWritable);
+  if (mkShr_hind == NULL) {
+    free_share_handle(myenv, mkHndl_hind);
     return E_NO_SHARE;
   }
-  for (uint32 i = 0; i < numPages; i++) {
-    uint32 pva = va + i * PAGE_SIZE;
-    struct FrameInfo * frame = NULL;
-    allocate_frame(&frame);
-    map_frame(myenv->env_page_directory, frame, pva, PERM_USER | PERM_WRITEABLE | PERM_UHPAGE);
-    memset((void *)pva, 0, PAGE_SIZE);
-    share->framesStorage[ i ] = frame;
+  for (uint32 mkMapIt_hind = 0; mkMapIt_hind < mkPgs_hind; mkMapIt_hind++) {
+    uint32 mkMapVA_hind = mkVA_hind + mkMapIt_hind * PAGE_SIZE;
+    struct FrameInfo * mkFrm_hind = NULL;
+    allocate_frame(&mkFrm_hind);
+    map_frame(myenv->env_page_directory, mkFrm_hind, mkMapVA_hind, PERM_USER | PERM_WRITEABLE | PERM_UHPAGE);
+    memset((void *)mkMapVA_hind, 0, PAGE_SIZE);
+    mkShr_hind->framesStorage[ mkMapIt_hind ] = mkFrm_hind;
   }
-  int32 shareID = share->ID;
-  strcpy(handle->name, kname);
-  handle->ID = shareID;
-  share->handle = handle;
+  int32 mkId_hind = mkShr_hind->ID;
+  strcpy(mkHndl_hind->name, mkName_hind);
+  mkHndl_hind->ID = mkId_hind;
+  mkShr_hind->handle = mkHndl_hind;
   acquire_kspinlock(&AllShares.shareslock);
   {
-    LIST_INSERT_TAIL(&(AllShares.shares_list), share);
+    LIST_INSERT_TAIL(&(AllShares.shares_list), mkShr_hind);
   }
   release_kspinlock(&AllShares.shareslock);
   acquire_kspinlock(&(myenv->shareHandles.handleslock));
   {
-    LIST_INSERT_TAIL(&(myenv->shareHandles.share_handles_list), handle);
+    LIST_INSERT_TAIL(&(myenv->shareHandles.share_handles_list), mkHndl_hind);
   }
   release_kspinlock(&(myenv->shareHandles.handleslock));
 
-  return shareID;
+  return mkId_hind;
 }
 
 //==============================
@@ -263,37 +263,37 @@ int get_share_info(int32 ownerID, char* shareName, int *size)
 	//Comment the following line
 	//panic("get_share_info() is not implemented yet...!!");
 
-  struct Env * myenv = get_cpu_proc();
-  char kname[ NAMELEN ];
-  if (myenv == NULL || share_copy_name(shareName, kname) < 0)
+  struct Env * askEnv_hind = get_cpu_proc();
+  char askName_hind[ NAMELEN ];
+  if (askEnv_hind == NULL || shrTakeName_hind(shareName, askName_hind) < 0)
     return E_INVAL;
-  if (!share_user_int_writable(myenv, (uint32)size))
+  if (!shrIntOk_hind(askEnv_hind, (uint32)size))
     return E_INVAL;
   *size = 0;
 
-  struct Env * ownerEnv = NULL;
-  if (envid2env(ownerID, &ownerEnv, 0) != 0 || ownerEnv == NULL)
+  struct Env * askOwner_hind = NULL;
+  if (envid2env(ownerID, &askOwner_hind, 0) != 0 || askOwner_hind == NULL)
     return E_SHARED_MEM_NOT_EXISTS;
-  int id = find_share(ownerID, kname);
-  if (id < 0)
+  int askId_hind = find_share(ownerID, askName_hind);
+  if (askId_hind < 0)
     return E_SHARED_MEM_NOT_EXISTS;
-  int shareSize = 0;
-  int found = 0;
+  int askSz_hind = 0;
+  int askHit_hind = 0;
   acquire_kspinlock(&AllShares.shareslock);
   {
-    struct Share * share = share_find_by_id(id);
-    if (share != NULL) {
-      shareSize = share->size;
-      found = 1;
+    struct Share * askShr_hind = shrById_hind(askId_hind);
+    if (askShr_hind != NULL) {
+      askSz_hind = askShr_hind->size;
+      askHit_hind = 1;
     }
   }
   release_kspinlock(&AllShares.shareslock);
-  if (!found)
+  if (!askHit_hind)
     return E_SHARED_MEM_NOT_EXISTS;
 
-  *size = shareSize;
+  *size = askSz_hind;
 
-  return id;
+  return askId_hind;
 }
 
 //======================
@@ -310,50 +310,50 @@ int get_shared_object(int shareID, void* virtual_address)
   if (myenv == NULL)
     return E_SHARED_MEM_NOT_EXISTS;
 
-  uint32 numPages = 0;
+  uint32 gtPgs_hind = 0;
   acquire_kspinlock(&AllShares.shareslock);
   {
-    struct Share * share = share_find_by_id(shareID);
-    if (share != NULL)
-      numPages = ROUNDUP(share->size, PAGE_SIZE) / PAGE_SIZE;
+    struct Share * gtPeek_hind = shrById_hind(shareID);
+    if (gtPeek_hind != NULL)
+      gtPgs_hind = ROUNDUP(gtPeek_hind->size, PAGE_SIZE) / PAGE_SIZE;
   }
   release_kspinlock(&AllShares.shareslock);
-  if (numPages == 0)
+  if (gtPgs_hind == 0)
     return E_SHARED_MEM_NOT_EXISTS;
-  uint32 va = (uint32)virtual_address;
-  if ((va & (PAGE_SIZE - 1)) != 0 || va < USER_HEAP_START || va >= USER_HEAP_MAX ||
-    numPages > (USER_HEAP_MAX - va) / PAGE_SIZE)
+  uint32 gtVA_hind = (uint32)virtual_address;
+  if ((gtVA_hind & (PAGE_SIZE - 1)) != 0 || gtVA_hind < USER_HEAP_START || gtVA_hind >= USER_HEAP_MAX ||
+    gtPgs_hind > (USER_HEAP_MAX - gtVA_hind) / PAGE_SIZE)
     return E_INVAL;
-  for (uint32 i = 0; i < numPages; i++) {
-    uint32 pva = va + i * PAGE_SIZE;
-    uint32 pde = myenv->env_page_directory[ PDX(pva) ];
-    if (pde == 0)
+  for (uint32 gtChkIt_hind = 0; gtChkIt_hind < gtPgs_hind; gtChkIt_hind++) {
+    uint32 gtChkVA_hind = gtVA_hind + gtChkIt_hind * PAGE_SIZE;
+    uint32 gtPde_hind = myenv->env_page_directory[ PDX(gtChkVA_hind) ];
+    if (gtPde_hind == 0)
       continue;
-    if ((pde & PERM_PRESENT) == 0)
+    if ((gtPde_hind & PERM_PRESENT) == 0)
       return E_INVAL;
-    uint32 * ptr_table = NULL;
-    if (get_frame_info(myenv->env_page_directory, pva, &ptr_table) != NULL)
+    uint32 * gtTbl_hind = NULL;
+    if (get_frame_info(myenv->env_page_directory, gtChkVA_hind, &gtTbl_hind) != NULL)
       return E_INVAL;
   }
 
-  struct FrameInfo ** frames = NULL;
-  uint8 isWritable = 0;
+  struct FrameInfo ** gtFrms_hind = NULL;
+  uint8 gtCanWr_hind = 0;
   acquire_kspinlock(&AllShares.shareslock);
   {
-    struct Share * share = share_find_by_id(shareID);
-    if (share != NULL && ROUNDUP(share->size, PAGE_SIZE) / PAGE_SIZE == numPages) {
-      frames = share->framesStorage;
-      isWritable = share->isWritable;
-      share->references++;
+    struct Share * gtShr_hind = shrById_hind(shareID);
+    if (gtShr_hind != NULL && ROUNDUP(gtShr_hind->size, PAGE_SIZE) / PAGE_SIZE == gtPgs_hind) {
+      gtFrms_hind = gtShr_hind->framesStorage;
+      gtCanWr_hind = gtShr_hind->isWritable;
+      gtShr_hind->references++;
     }
   }
   release_kspinlock(&AllShares.shareslock);
-  if (frames == NULL)
+  if (gtFrms_hind == NULL)
     return E_SHARED_MEM_NOT_EXISTS;
 
-  for (uint32 i = 0; i < numPages; i++) {
-    map_frame(myenv->env_page_directory, frames[ i ], va + i * PAGE_SIZE,
-        PERM_USER | (isWritable ? PERM_WRITEABLE : 0) | PERM_UHPAGE);
+  for (uint32 gtMapIt_hind = 0; gtMapIt_hind < gtPgs_hind; gtMapIt_hind++) {
+    map_frame(myenv->env_page_directory, gtFrms_hind[ gtMapIt_hind ], gtVA_hind + gtMapIt_hind * PAGE_SIZE,
+        PERM_USER | (gtCanWr_hind ? PERM_WRITEABLE : 0) | PERM_UHPAGE);
   }
 
   return 0;
@@ -378,26 +378,26 @@ void free_share(struct Share* ptrShare)
     return;
   acquire_kspinlock(&AllShares.shareslock);
   {
-    if (share_find_by_id(ptrShare->ID) == ptrShare)
+    if (shrById_hind(ptrShare->ID) == ptrShare)
       LIST_REMOVE(&(AllShares.shares_list), ptrShare);
   }
   release_kspinlock(&AllShares.shareslock);
 
-  struct Env * owner = NULL;
-  struct ShareHandle * handle = ptrShare->handle;
-  if (handle != NULL && envid2env(ptrShare->ownerID, &owner, 0) == 0 && owner != NULL) {
-    acquire_kspinlock(&(owner->shareHandles.handleslock));
+  struct Env * deadOwner_hindB = NULL;
+  struct ShareHandle * deadHndl_hindB = ptrShare->handle;
+  if (deadHndl_hindB != NULL && envid2env(ptrShare->ownerID, &deadOwner_hindB, 0) == 0 && deadOwner_hindB != NULL) {
+    acquire_kspinlock(&(deadOwner_hindB->shareHandles.handleslock));
     {
-      struct ShareHandle * h = NULL;
-      LIST_FOREACH(h, &(owner->shareHandles.share_handles_list), ShareHandle) {
-        if (h == handle && h->ID == ptrShare->ID) {
-          LIST_REMOVE(&(owner->shareHandles.share_handles_list), h);
-          free_share_handle(owner, h);
+      struct ShareHandle * hndlIt_hindB = NULL;
+      LIST_FOREACH(hndlIt_hindB, &(deadOwner_hindB->shareHandles.share_handles_list), ShareHandle) {
+        if (hndlIt_hindB == deadHndl_hindB && hndlIt_hindB->ID == ptrShare->ID) {
+          LIST_REMOVE(&(deadOwner_hindB->shareHandles.share_handles_list), hndlIt_hindB);
+          free_share_handle(deadOwner_hindB, hndlIt_hindB);
           break;
         }
       }
     }
-    release_kspinlock(&(owner->shareHandles.handleslock));
+    release_kspinlock(&(deadOwner_hindB->shareHandles.handleslock));
   }
 
   kfree(ptrShare->framesStorage);
@@ -416,50 +416,50 @@ int delete_shared_object(struct Env* e, int shareID, void *startVA)
 
   if (e == NULL)
     return E_INVAL;
-  uint32 va = (uint32)startVA;
-  if ((va & (PAGE_SIZE - 1)) != 0 || va < USER_HEAP_START || va >= USER_HEAP_MAX)
+  uint32 dlVA_hindB = (uint32)startVA;
+  if ((dlVA_hindB & (PAGE_SIZE - 1)) != 0 || dlVA_hindB < USER_HEAP_START || dlVA_hindB >= USER_HEAP_MAX)
     return E_INVAL;
-  struct Share * share = NULL;
-  uint32 numPages = 0;
-  int ret = 0;
-  int isLast = 0;
+  struct Share * dlShr_hindB = NULL;
+  uint32 dlPgs_hindB = 0;
+  int dlRes_hindB = 0;
+  int dlLastRef_hindB = 0;
 
   acquire_kspinlock(&AllShares.shareslock);
   {
-    share = share_find_by_id(shareID);
-    if (share == NULL) {
-      ret = E_SHARED_MEM_NOT_EXISTS;
+    dlShr_hindB = shrById_hind(shareID);
+    if (dlShr_hindB == NULL) {
+      dlRes_hindB = E_SHARED_MEM_NOT_EXISTS;
     } else {
-      numPages = ROUNDUP(share->size, PAGE_SIZE) / PAGE_SIZE;
-      if (numPages > (USER_HEAP_MAX - va) / PAGE_SIZE)
-        ret = E_INVAL;
-      for (uint32 i = 0; ret == 0 && i < numPages; i++) {
-        uint32 pva = va + i * PAGE_SIZE;
-        uint32 * ptr_table = NULL;
-        if ((e->env_page_directory[ PDX(pva) ] & PERM_PRESENT) == 0 ||
-          get_frame_info(e->env_page_directory, pva, &ptr_table) != share->framesStorage[ i ])
-          ret = E_INVAL;
+      dlPgs_hindB = ROUNDUP(dlShr_hindB->size, PAGE_SIZE) / PAGE_SIZE;
+      if (dlPgs_hindB > (USER_HEAP_MAX - dlVA_hindB) / PAGE_SIZE)
+        dlRes_hindB = E_INVAL;
+      for (uint32 dlChkIt_hindB = 0; dlRes_hindB == 0 && dlChkIt_hindB < dlPgs_hindB; dlChkIt_hindB++) {
+        uint32 dlChkVA_hindB = dlVA_hindB + dlChkIt_hindB * PAGE_SIZE;
+        uint32 * dlTbl_hindB = NULL;
+        if ((e->env_page_directory[ PDX(dlChkVA_hindB) ] & PERM_PRESENT) == 0 ||
+          get_frame_info(e->env_page_directory, dlChkVA_hindB, &dlTbl_hindB) != dlShr_hindB->framesStorage[ dlChkIt_hindB ])
+          dlRes_hindB = E_INVAL;
       }
-      if (ret == 0) {
-        share->references--;
-        if (share->references == 0) {
-          LIST_REMOVE(&(AllShares.shares_list), share);
-          isLast = 1;
+      if (dlRes_hindB == 0) {
+        dlShr_hindB->references--;
+        if (dlShr_hindB->references == 0) {
+          LIST_REMOVE(&(AllShares.shares_list), dlShr_hindB);
+          dlLastRef_hindB = 1;
         }
       }
     }
   }
   release_kspinlock(&AllShares.shareslock);
-  if (ret < 0)
-    return ret;
-  for (uint32 i = 0; i < numPages; i++) {
-    uint32 pva = va + i * PAGE_SIZE;
-    unmap_frame(e->env_page_directory, pva);
-    pt_set_page_permissions(e->env_page_directory, pva, 0, PERM_UHPAGE);
+  if (dlRes_hindB < 0)
+    return dlRes_hindB;
+  for (uint32 dlUnmapIt_hindB = 0; dlUnmapIt_hindB < dlPgs_hindB; dlUnmapIt_hindB++) {
+    uint32 dlUnmapVA_hindB = dlVA_hindB + dlUnmapIt_hindB * PAGE_SIZE;
+    unmap_frame(e->env_page_directory, dlUnmapVA_hindB);
+    pt_set_page_permissions(e->env_page_directory, dlUnmapVA_hindB, 0, PERM_UHPAGE);
   }
 
-  if (isLast)
-    free_share(share);
+  if (dlLastRef_hindB)
+    free_share(dlShr_hindB);
 
   return 0;
 }

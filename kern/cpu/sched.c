@@ -52,7 +52,7 @@ void sched_init()
 // [2] Main FOS Scheduler:
 //=========================
 extern uint32 lapicr(int index);
-extern void free_dead_kern_stack(struct Env *e);
+extern void dropOldStack_hazemB(struct Env *oldEnv_hazemB);
 
 void
 fos_scheduler(void)
@@ -121,7 +121,7 @@ fos_scheduler(void)
 					switchkvm();
 					struct Env* __e__ = c->proc;
 					set_cpu_proc(NULL);
-                    free_dead_kern_stack(__e__);
+                    dropOldStack_hazemB(__e__);
 				}
 			}
 		} while(next_env);
@@ -224,18 +224,18 @@ void sched_init_RR(uint8 quantum)
 	//=========================================
 }
 
-uint32 mlfq_starv_thresh;
+uint32 g_starvLim_hazem;
 
-static uint64 mlfq_wait_stamp[NENV];
+static uint64 gs_waitSince_hazem[NENV];
 
-static inline uint32 mlfq_env_index( struct Env* e )
+static inline uint32 envSlot_hazem( struct Env* slotEnv_hazem )
 {
-    return (uint32)(e - envs);
+    return (uint32)(slotEnv_hazem - envs);
 }
 
-static inline uint8 mlfq_timer_quantum( uint32 level )
+static inline uint8 lvlQuantum_hazem( uint32 qtmLvl_hazem )
 {
-    return (quantums[level] != 0) ? quantums[level] : INIT_QUANTUM_IN_MS;
+    return (quantums[qtmLvl_hazem] != 0) ? quantums[qtmLvl_hazem] : INIT_QUANTUM_IN_MS;
 }
 
 //===============================
@@ -255,35 +255,35 @@ void sched_init_MLFQ(uint8 numOfLevels, uint8 *quantumOfEachLevel, uint32 starvT
 		//Comment the following line
 		//panic("sched_init_MLFQ() is not implemented yet...!!");
 
-        uint8 invalidParams = (numOfLevels == 0);
-        for( int i = 0; i < (int)numOfLevels - 1; ++i )
+        uint8 badCfg_hazem = (numOfLevels == 0);
+        for( int chkLvlIt_hazem = 0; chkLvlIt_hazem < (int)numOfLevels - 1; ++chkLvlIt_hazem )
         {
-            if( quantumOfEachLevel[i] == 0 )
-                invalidParams = 1;
+            if( quantumOfEachLevel[chkLvlIt_hazem] == 0 )
+                badCfg_hazem = 1;
         }
-        uint8 numOfQueues = invalidParams ? 1 : numOfLevels;
+        uint8 qCount_hazem = badCfg_hazem ? 1 : numOfLevels;
 
-        struct Env_Queue* newQueues = kmalloc( numOfQueues * sizeof( struct Env_Queue ) );
-        uint8* newQuantums = kmalloc( numOfQueues * sizeof( uint8 ) );
-        if( newQueues == NULL || newQuantums == NULL )
+        struct Env_Queue* freshQs_hazem = kmalloc( qCount_hazem * sizeof( struct Env_Queue ) );
+        uint8* freshQtms_hazem = kmalloc( qCount_hazem * sizeof( uint8 ) );
+        if( freshQs_hazem == NULL || freshQtms_hazem == NULL )
             panic( "sched_init_MLFQ: not enough kernel heap space to create the ready queues" );
-        for( int i = 0; i < numOfQueues; ++i )
+        for( int mkQIt_hazem = 0; mkQIt_hazem < qCount_hazem; ++mkQIt_hazem )
         {
-            init_queue( &(newQueues[i]) );
-            newQuantums[i] = invalidParams ? INIT_QUANTUM_IN_MS : quantumOfEachLevel[i];
+            init_queue( &(freshQs_hazem[mkQIt_hazem]) );
+            freshQtms_hazem[mkQIt_hazem] = badCfg_hazem ? INIT_QUANTUM_IN_MS : quantumOfEachLevel[mkQIt_hazem];
         }
         acquire_kspinlock( &ProcessQueues.qlock );
         {
-            ProcessQueues.env_ready_queues = newQueues;
-            quantums = newQuantums;
-            num_of_ready_queues = numOfQueues;
+            ProcessQueues.env_ready_queues = freshQs_hazem;
+            quantums = freshQtms_hazem;
+            num_of_ready_queues = qCount_hazem;
 
-            memset( mlfq_wait_stamp, 0, sizeof( mlfq_wait_stamp ) );
+            memset( gs_waitSince_hazem, 0, sizeof( gs_waitSince_hazem ) );
         }
         release_kspinlock( &ProcessQueues.qlock );
         sched_set_starv_thresh( starvThresh );
 
-        if( invalidParams )
+        if( badCfg_hazem )
             panic( "sched_init_MLFQ: invalid parameters: the number of levels must be > 0 and only the LAST level can have a zero quantum" );
 	}
 
@@ -373,41 +373,41 @@ struct Env* fos_scheduler_MLFQ()
 	//Comment the following line
 	//panic("fos_scheduler_MLFQ() is not implemented yet...!!");
 
-    struct Env* next_env = NULL;
-    struct Env* cur_env = get_cpu_proc();
-    uint32 lastLevel = num_of_ready_queues - 1;
+    struct Env* pickedEnv_hazem = NULL;
+    struct Env* runningEnv_hazem = get_cpu_proc();
+    uint32 btmLvl_hazem = num_of_ready_queues - 1;
 
-    if( cur_env != NULL && cur_env->env_status == ENV_READY )
+    if( runningEnv_hazem != NULL && runningEnv_hazem->env_status == ENV_READY )
     {
-        uint32 curLevel = (cur_env->priority > lastLevel) ? lastLevel : cur_env->priority;
+        uint32 runLvl_hazem = (runningEnv_hazem->priority > btmLvl_hazem) ? btmLvl_hazem : runningEnv_hazem->priority;
 
-        if( curLevel == lastLevel && quantums[lastLevel] == 0 )
+        if( runLvl_hazem == btmLvl_hazem && quantums[btmLvl_hazem] == 0 )
         {
-            mlfq_wait_stamp[mlfq_env_index( cur_env )] = 0;
-            cpuclk_set_counter( mlfq_timer_quantum( lastLevel ) );
-            return cur_env;
+            gs_waitSince_hazem[envSlot_hazem( runningEnv_hazem )] = 0;
+            cpuclk_set_counter( lvlQuantum_hazem( btmLvl_hazem ) );
+            return runningEnv_hazem;
         }
-        cur_env->priority = (curLevel < lastLevel) ? curLevel + 1 : lastLevel;
-        sched_insert_ready( cur_env );
+        runningEnv_hazem->priority = (runLvl_hazem < btmLvl_hazem) ? runLvl_hazem + 1 : btmLvl_hazem;
+        sched_insert_ready( runningEnv_hazem );
     }
-    uint32 nextLevel = 0;
-    for( ; nextLevel < num_of_ready_queues; ++nextLevel )
+    uint32 scanLvlIt_hazem = 0;
+    for( ; scanLvlIt_hazem < num_of_ready_queues; ++scanLvlIt_hazem )
     {
-        next_env = dequeue( &(ProcessQueues.env_ready_queues[nextLevel]) );
-        if( next_env != NULL )
+        pickedEnv_hazem = dequeue( &(ProcessQueues.env_ready_queues[scanLvlIt_hazem]) );
+        if( pickedEnv_hazem != NULL )
             break;
     }
 
-    if( next_env != NULL )
+    if( pickedEnv_hazem != NULL )
     {
-        mlfq_wait_stamp[mlfq_env_index( next_env )] = 0;
-        cpuclk_set_counter( mlfq_timer_quantum( nextLevel ) );
+        gs_waitSince_hazem[envSlot_hazem( pickedEnv_hazem )] = 0;
+        cpuclk_set_counter( lvlQuantum_hazem( scanLvlIt_hazem ) );
     }
     else
     {
-        cpuclk_set_counter( mlfq_timer_quantum( 0 ) );
+        cpuclk_set_counter( lvlQuantum_hazem( 0 ) );
     }
-    return next_env;
+    return pickedEnv_hazem;
 }
 
 //=========================
@@ -449,23 +449,23 @@ void clock_interrupt_handler(struct Trapframe* tf)
 
         acquire_kspinlock( &ProcessQueues.qlock );
         {
-            uint64 now = read_tsc();
-            for( int level = 1; level < num_of_ready_queues; ++level )
+            uint64 tickTsc_hazem = read_tsc();
+            for( int ageLvlIt_hazem = 1; ageLvlIt_hazem < num_of_ready_queues; ++ageLvlIt_hazem )
             {
-                struct Env* e = NULL;
-                LIST_FOREACH( e, &(ProcessQueues.env_ready_queues[level]), Env )
+                struct Env* waiterIt_hazem = NULL;
+                LIST_FOREACH( waiterIt_hazem, &(ProcessQueues.env_ready_queues[ageLvlIt_hazem]), Env )
                 {
-                    uint32 idx = mlfq_env_index( e );
-                    if( mlfq_wait_stamp[idx] == 0 )
+                    uint32 waiterSlot_hazem = envSlot_hazem( waiterIt_hazem );
+                    if( gs_waitSince_hazem[waiterSlot_hazem] == 0 )
                     {
-                        mlfq_wait_stamp[idx] = now;
+                        gs_waitSince_hazem[waiterSlot_hazem] = tickTsc_hazem;
                     }
-                    else if( (int64)(now - mlfq_wait_stamp[idx]) > (int64)mlfq_starv_thresh )
+                    else if( (int64)(tickTsc_hazem - gs_waitSince_hazem[waiterSlot_hazem]) > (int64)g_starvLim_hazem )
                     {
-                        remove_from_queue( &(ProcessQueues.env_ready_queues[level]), e );
-                        e->priority = level - 1;
-                        sched_insert_ready( e );
-                        mlfq_wait_stamp[idx] = now;
+                        remove_from_queue( &(ProcessQueues.env_ready_queues[ageLvlIt_hazem]), waiterIt_hazem );
+                        waiterIt_hazem->priority = ageLvlIt_hazem - 1;
+                        sched_insert_ready( waiterIt_hazem );
+                        gs_waitSince_hazem[waiterSlot_hazem] = tickTsc_hazem;
                     }
                 }
             }

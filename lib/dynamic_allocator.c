@@ -52,8 +52,8 @@ __inline__ uint32 get_block_size(void *va)
 
     if( va == NULL )
         return 0;
-    struct BlockMetaData* blk = (struct BlockMetaData*)((uint32)va - META_DATA_SIZE);
-    return BLOCK_SIZE( blk->level );
+    struct BlockMetaData* szBlk_ha = (struct BlockMetaData*)((uint32)va - META_DATA_SIZE);
+    return BLOCK_SIZE( szBlk_ha->level );
 }
 //===========================
 // [2] ALLOCATE BLOCK:
@@ -67,42 +67,42 @@ void *alloc_block(uint32 requiredSize)
 
     if( requiredSize == 0 || requiredSize > DYN_ALLOC_MAX_BLOCK_SIZE - META_DATA_SIZE )
         return NULL;
-    int level = BUDDY_LOWER_LEVEL;
-    while( BLOCK_SIZE( level ) < requiredSize + META_DATA_SIZE )
-        level++;
-    int i = level;
-    while( i <= BUDDY_UPPER_LEVEL && LIST_EMPTY( &freeBlockLists[i] ) )
-        i++;
+    int reqLvl_ha = BUDDY_LOWER_LEVEL;
+    while( BLOCK_SIZE( reqLvl_ha ) < requiredSize + META_DATA_SIZE )
+        reqLvl_ha++;
+    int freeLvlIt_ha = reqLvl_ha;
+    while( freeLvlIt_ha <= BUDDY_UPPER_LEVEL && LIST_EMPTY( &freeBlockLists[freeLvlIt_ha] ) )
+        freeLvlIt_ha++;
 
-    if( i > BUDDY_UPPER_LEVEL )
+    if( freeLvlIt_ha > BUDDY_UPPER_LEVEL )
     {
-        void* page = create_buddy_space();
-        if( page == NULL )
+        void* newPg_ha = create_buddy_space();
+        if( newPg_ha == NULL )
             return NULL;
-        struct BlockMetaData* left = (struct BlockMetaData*)page;
-        struct BlockMetaData* right = (struct BlockMetaData*)((uint32)page + BLOCK_SIZE( BUDDY_UPPER_LEVEL ));
-        left->level = BUDDY_UPPER_LEVEL;
-        left->is_free = 1;
-        right->level = BUDDY_UPPER_LEVEL;
-        right->is_free = 1;
-        LIST_INSERT_TAIL( &freeBlockLists[BUDDY_UPPER_LEVEL], left );
-        LIST_INSERT_TAIL( &freeBlockLists[BUDDY_UPPER_LEVEL], right );
-        i = BUDDY_UPPER_LEVEL;
+        struct BlockMetaData* lftHalf_ha = (struct BlockMetaData*)newPg_ha;
+        struct BlockMetaData* rgtHalf_ha = (struct BlockMetaData*)((uint32)newPg_ha + BLOCK_SIZE( BUDDY_UPPER_LEVEL ));
+        lftHalf_ha->level = BUDDY_UPPER_LEVEL;
+        lftHalf_ha->is_free = 1;
+        rgtHalf_ha->level = BUDDY_UPPER_LEVEL;
+        rgtHalf_ha->is_free = 1;
+        LIST_INSERT_TAIL( &freeBlockLists[BUDDY_UPPER_LEVEL], lftHalf_ha );
+        LIST_INSERT_TAIL( &freeBlockLists[BUDDY_UPPER_LEVEL], rgtHalf_ha );
+        freeLvlIt_ha = BUDDY_UPPER_LEVEL;
     }
-    struct BlockMetaData* blk = LIST_FIRST( &freeBlockLists[i] );
-    LIST_REMOVE( &freeBlockLists[i], blk );
-    while( i > level )
+    struct BlockMetaData* pickBlk_ha = LIST_FIRST( &freeBlockLists[freeLvlIt_ha] );
+    LIST_REMOVE( &freeBlockLists[freeLvlIt_ha], pickBlk_ha );
+    while( freeLvlIt_ha > reqLvl_ha )
     {
-        i--;
-        struct BlockMetaData* rightBuddy = (struct BlockMetaData*)((uint32)blk + BLOCK_SIZE( i ));
-        rightBuddy->level = i;
-        rightBuddy->is_free = 1;
-        LIST_INSERT_TAIL( &freeBlockLists[i], rightBuddy );
+        freeLvlIt_ha--;
+        struct BlockMetaData* splitBud_ha = (struct BlockMetaData*)((uint32)pickBlk_ha + BLOCK_SIZE( freeLvlIt_ha ));
+        splitBud_ha->level = freeLvlIt_ha;
+        splitBud_ha->is_free = 1;
+        LIST_INSERT_TAIL( &freeBlockLists[freeLvlIt_ha], splitBud_ha );
     }
 
-    blk->level = level;
-    blk->is_free = 0;
-    return (void *)((uint32)blk + META_DATA_SIZE);
+    pickBlk_ha->level = reqLvl_ha;
+    pickBlk_ha->is_free = 0;
+    return (void *)((uint32)pickBlk_ha + META_DATA_SIZE);
 }
 
 //===================================================
@@ -117,30 +117,30 @@ void free_block(void *va)
 
     if( va == NULL )
         return;
-    struct BlockMetaData* blk = (struct BlockMetaData*)((uint32)va - META_DATA_SIZE);
-    if( blk->is_free )
+    struct BlockMetaData* frBlk_ha = (struct BlockMetaData*)((uint32)va - META_DATA_SIZE);
+    if( frBlk_ha->is_free )
         return;
-    int level = blk->level;
+    int mrgLvlIt_ha = frBlk_ha->level;
 
     while( 1 )
     {
-        struct BlockMetaData* buddy = (struct BlockMetaData*)((uint32)blk ^ BLOCK_SIZE( level ));
-        if( buddy->is_free == 0 || buddy->level != level )
+        struct BlockMetaData* mrgBud_ha = (struct BlockMetaData*)((uint32)frBlk_ha ^ BLOCK_SIZE( mrgLvlIt_ha ));
+        if( mrgBud_ha->is_free == 0 || mrgBud_ha->level != mrgLvlIt_ha )
             break;
-        LIST_REMOVE( &freeBlockLists[level], buddy );
-        if( buddy < blk )
-            blk = buddy;
-        if( level == BUDDY_UPPER_LEVEL )
+        LIST_REMOVE( &freeBlockLists[mrgLvlIt_ha], mrgBud_ha );
+        if( mrgBud_ha < frBlk_ha )
+            frBlk_ha = mrgBud_ha;
+        if( mrgLvlIt_ha == BUDDY_UPPER_LEVEL )
         {
-            delete_buddy_space( blk );
+            delete_buddy_space( frBlk_ha );
             return;
         }
-        level++;
+        mrgLvlIt_ha++;
     }
 
-    blk->level = level;
-    blk->is_free = 1;
-    LIST_INSERT_TAIL( &freeBlockLists[level], blk );
+    frBlk_ha->level = mrgLvlIt_ha;
+    frBlk_ha->is_free = 1;
+    LIST_INSERT_TAIL( &freeBlockLists[mrgLvlIt_ha], frBlk_ha );
 }
 
 //=================================================================================//
@@ -166,33 +166,33 @@ void *realloc_block(void* va, uint32 newSize)
     }
     if( newSize > DYN_ALLOC_MAX_BLOCK_SIZE - META_DATA_SIZE )
         return NULL;
-    struct BlockMetaData* blk = (struct BlockMetaData*)((uint32)va - META_DATA_SIZE);
-    int level = blk->level;
+    struct BlockMetaData* reBlk_haB = (struct BlockMetaData*)((uint32)va - META_DATA_SIZE);
+    int curLvlIt_haB = reBlk_haB->level;
 
-    int newLevel = BUDDY_LOWER_LEVEL;
-    while( BLOCK_SIZE( newLevel ) < newSize + META_DATA_SIZE )
-        newLevel++;
-    if( newLevel == level )
+    int tgtLvl_haB = BUDDY_LOWER_LEVEL;
+    while( BLOCK_SIZE( tgtLvl_haB ) < newSize + META_DATA_SIZE )
+        tgtLvl_haB++;
+    if( tgtLvl_haB == curLvlIt_haB )
         return va;
-    if( newLevel < level )
+    if( tgtLvl_haB < curLvlIt_haB )
     {
-        while( level > newLevel )
+        while( curLvlIt_haB > tgtLvl_haB )
         {
-            level--;
-            struct BlockMetaData* rightBuddy = (struct BlockMetaData*)((uint32)blk + BLOCK_SIZE( level ));
-            rightBuddy->level = level;
-            rightBuddy->is_free = 1;
-            LIST_INSERT_TAIL( &freeBlockLists[level], rightBuddy );
+            curLvlIt_haB--;
+            struct BlockMetaData* shrBud_haB = (struct BlockMetaData*)((uint32)reBlk_haB + BLOCK_SIZE( curLvlIt_haB ));
+            shrBud_haB->level = curLvlIt_haB;
+            shrBud_haB->is_free = 1;
+            LIST_INSERT_TAIL( &freeBlockLists[curLvlIt_haB], shrBud_haB );
         }
-        blk->level = newLevel;
+        reBlk_haB->level = tgtLvl_haB;
         return va;
     }
 
-    uint32 oldSize = BLOCK_SIZE( level ) - META_DATA_SIZE;
-    void* newVA = alloc_block( newSize );
-    if( newVA == NULL )
+    uint32 oldDataSz_haB = BLOCK_SIZE( curLvlIt_haB ) - META_DATA_SIZE;
+    void* movedVA_haB = alloc_block( newSize );
+    if( movedVA_haB == NULL )
         return NULL;
-    memcpy( newVA, va, oldSize );
+    memcpy( movedVA_haB, va, oldDataSz_haB );
     free_block( va );
-    return newVA;
+    return movedVA_haB;
 }

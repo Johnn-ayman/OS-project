@@ -23,98 +23,98 @@ void uheap_init()
 //============================ REQUIRED FUNCTIONS ==================================//
 //==================================================================================//
 
-#define UHEAP_ALLOCATED 0x80000000
-#define UHEAP_BUDDY 0x40000000
-#define UHEAP_SIZE_MASK 0x3FFFFFFF
+#define UH_TAKEN_MEDHAT 0x80000000
+#define UH_BUDDY_MEDHAT 0x40000000
+#define UH_LEN_MASK_MEDHAT 0x3FFFFFFF
 
-struct UHeapArea {
-  uint32 numPages;
-  LIST_ENTRY(UHeapArea) prev_next_info;
+struct UhHole_medhat {
+  uint32 holePgs_medhat;
+  LIST_ENTRY(UhHole_medhat) prev_next_info;
 };
-LIST_HEAD(UHeapAreaList, UHeapArea);
+LIST_HEAD(UhHoleList_medhat, UhHole_medhat);
 
-static struct UHeapAreaList uheapFreeAreas;
-static struct UHeapArea uheapAreas[ NUM_OF_UHEAP_PAGES ];
+static struct UhHoleList_medhat gs_uhHoles_medhat;
+static struct UhHole_medhat gs_uhNodes_medhat[ NUM_OF_UHEAP_PAGES ];
 
-static void uheap_add_free_area(uint32 startIdx, uint32 numPages) {
-  struct UHeapArea * prev = NULL;
-  struct UHeapArea * next = LIST_FIRST(&uheapFreeAreas);
-  while (next != NULL && (uint32)(next - uheapAreas) < startIdx) {
-    prev = next;
-    next = LIST_NEXT(next);
+static void uhPutHole_medhat(uint32 putIdx_medhat, uint32 putPgs_medhat) {
+  struct UhHole_medhat * befHole_medhat = NULL;
+  struct UhHole_medhat * aftHoleIt_medhat = LIST_FIRST(&gs_uhHoles_medhat);
+  while (aftHoleIt_medhat != NULL && (uint32)(aftHoleIt_medhat - gs_uhNodes_medhat) < putIdx_medhat) {
+    befHole_medhat = aftHoleIt_medhat;
+    aftHoleIt_medhat = LIST_NEXT(aftHoleIt_medhat);
   }
 
-  uint32 start = startIdx;
-  uint32 count = numPages;
-  struct UHeapArea * after = prev;
-  if (prev != NULL && (uint32)(prev - uheapAreas) + prev->numPages == start) {
-    start = (uint32)(prev - uheapAreas);
-    count += prev->numPages;
-    after = LIST_PREV(prev);
-    LIST_REMOVE(&uheapFreeAreas, prev);
+  uint32 joinIdx_medhat = putIdx_medhat;
+  uint32 joinPgs_medhat = putPgs_medhat;
+  struct UhHole_medhat * anchorHole_medhat = befHole_medhat;
+  if (befHole_medhat != NULL && (uint32)(befHole_medhat - gs_uhNodes_medhat) + befHole_medhat->holePgs_medhat == joinIdx_medhat) {
+    joinIdx_medhat = (uint32)(befHole_medhat - gs_uhNodes_medhat);
+    joinPgs_medhat += befHole_medhat->holePgs_medhat;
+    anchorHole_medhat = LIST_PREV(befHole_medhat);
+    LIST_REMOVE(&gs_uhHoles_medhat, befHole_medhat);
   }
-  if (next != NULL && start + count == (uint32)(next - uheapAreas)) {
-    count += next->numPages;
-    LIST_REMOVE(&uheapFreeAreas, next);
+  if (aftHoleIt_medhat != NULL && joinIdx_medhat + joinPgs_medhat == (uint32)(aftHoleIt_medhat - gs_uhNodes_medhat)) {
+    joinPgs_medhat += aftHoleIt_medhat->holePgs_medhat;
+    LIST_REMOVE(&gs_uhHoles_medhat, aftHoleIt_medhat);
   }
 
-  if (USER_HEAP_START + (start + count) * PAGE_SIZE == uheapPageAllocBreak) {
-    uheapPageAllocBreak = USER_HEAP_START + start * PAGE_SIZE;
+  if (USER_HEAP_START + (joinIdx_medhat + joinPgs_medhat) * PAGE_SIZE == uheapPageAllocBreak) {
+    uheapPageAllocBreak = USER_HEAP_START + joinIdx_medhat * PAGE_SIZE;
     return;
   }
 
-  struct UHeapArea * area = &uheapAreas[ start ];
-  area->numPages = count;
-  if (after == NULL) {
-    LIST_INSERT_HEAD(&uheapFreeAreas, area);
+  struct UhHole_medhat * madeHole_medhat = &gs_uhNodes_medhat[ joinIdx_medhat ];
+  madeHole_medhat->holePgs_medhat = joinPgs_medhat;
+  if (anchorHole_medhat == NULL) {
+    LIST_INSERT_HEAD(&gs_uhHoles_medhat, madeHole_medhat);
   } else {
-    LIST_INSERT_AFTER(&uheapFreeAreas, after, area);
+    LIST_INSERT_AFTER(&gs_uhHoles_medhat, anchorHole_medhat, madeHole_medhat);
   }
 }
 
-static void * uheap_alloc_pages(uint32 numPages) {
-  struct UHeapArea * area;
-  struct UHeapArea * chosen = NULL;
-  struct UHeapArea * worst = NULL;
-  uint32 startIdx;
+static void * uhTakePages_medhat(uint32 takePgs_medhat) {
+  struct UhHole_medhat * scanHoleIt_medhat;
+  struct UhHole_medhat * fitHole_medhat = NULL;
+  struct UhHole_medhat * bigHole_medhat = NULL;
+  uint32 takeIdx_medhat;
 
-  for (area = LIST_FIRST(&uheapFreeAreas); area != NULL; area = LIST_NEXT(area)) {
-    if (area->numPages == numPages) {
-      chosen = area;
+  for (scanHoleIt_medhat = LIST_FIRST(&gs_uhHoles_medhat); scanHoleIt_medhat != NULL; scanHoleIt_medhat = LIST_NEXT(scanHoleIt_medhat)) {
+    if (scanHoleIt_medhat->holePgs_medhat == takePgs_medhat) {
+      fitHole_medhat = scanHoleIt_medhat;
       break;
     }
-    if (area->numPages > numPages && (worst == NULL || area->numPages > worst->numPages)) {
-      worst = area;
+    if (scanHoleIt_medhat->holePgs_medhat > takePgs_medhat && (bigHole_medhat == NULL || scanHoleIt_medhat->holePgs_medhat > bigHole_medhat->holePgs_medhat)) {
+      bigHole_medhat = scanHoleIt_medhat;
     }
   }
-  if (chosen == NULL)
-    chosen = worst;
+  if (fitHole_medhat == NULL)
+    fitHole_medhat = bigHole_medhat;
 
-  if (chosen != NULL) {
-    startIdx = (uint32)(chosen - uheapAreas);
-    uint32 remaining = chosen->numPages - numPages;
-    struct UHeapArea * prev = LIST_PREV(chosen);
-    LIST_REMOVE(&uheapFreeAreas, chosen);
-    if (remaining > 0) {
-      struct UHeapArea * rest = &uheapAreas[ startIdx + numPages ];
-      rest->numPages = remaining;
-      if (prev == NULL) {
-        LIST_INSERT_HEAD(&uheapFreeAreas, rest);
+  if (fitHole_medhat != NULL) {
+    takeIdx_medhat = (uint32)(fitHole_medhat - gs_uhNodes_medhat);
+    uint32 leftPgs_medhat = fitHole_medhat->holePgs_medhat - takePgs_medhat;
+    struct UhHole_medhat * prevHole_medhat = LIST_PREV(fitHole_medhat);
+    LIST_REMOVE(&gs_uhHoles_medhat, fitHole_medhat);
+    if (leftPgs_medhat > 0) {
+      struct UhHole_medhat * tailHole_medhat = &gs_uhNodes_medhat[ takeIdx_medhat + takePgs_medhat ];
+      tailHole_medhat->holePgs_medhat = leftPgs_medhat;
+      if (prevHole_medhat == NULL) {
+        LIST_INSERT_HEAD(&gs_uhHoles_medhat, tailHole_medhat);
       } else {
-        LIST_INSERT_AFTER(&uheapFreeAreas, prev, rest);
+        LIST_INSERT_AFTER(&gs_uhHoles_medhat, prevHole_medhat, tailHole_medhat);
       }
     }
   } else {
-    uint32 availPages = (USER_HEAP_MAX - uheapPageAllocBreak) / PAGE_SIZE;
-    if (numPages > availPages)
+    uint32 roomPgs_medhat = (USER_HEAP_MAX - uheapPageAllocBreak) / PAGE_SIZE;
+    if (takePgs_medhat > roomPgs_medhat)
       return NULL;
-    startIdx = (uheapPageAllocBreak - USER_HEAP_START) / PAGE_SIZE;
-    uheapPageAllocBreak += numPages * PAGE_SIZE;
+    takeIdx_medhat = (uheapPageAllocBreak - USER_HEAP_START) / PAGE_SIZE;
+    uheapPageAllocBreak += takePgs_medhat * PAGE_SIZE;
   }
 
-  uheapAreas[ startIdx ].numPages = numPages | UHEAP_ALLOCATED;
+  gs_uhNodes_medhat[ takeIdx_medhat ].holePgs_medhat = takePgs_medhat | UH_TAKEN_MEDHAT;
 
-  return (void *)(USER_HEAP_START + startIdx * PAGE_SIZE);
+  return (void *)(USER_HEAP_START + takeIdx_medhat * PAGE_SIZE);
 }
 
 /**************************************************/
@@ -130,14 +130,14 @@ void* create_buddy_space()
 	//Comment the following line
 	//panic("create_buddy_space() is not implemented yet...!!");
 
-  void * va = uheap_alloc_pages(1);
-  if (va == NULL)
+  void * budPgVA_medhat = uhTakePages_medhat(1);
+  if (budPgVA_medhat == NULL)
     return NULL;
-  uheapAreas[ ((uint32)va - USER_HEAP_START) / PAGE_SIZE ].numPages |= UHEAP_BUDDY;
+  gs_uhNodes_medhat[ ((uint32)budPgVA_medhat - USER_HEAP_START) / PAGE_SIZE ].holePgs_medhat |= UH_BUDDY_MEDHAT;
 
-  sys_allocate_user_mem((uint32)va, PAGE_SIZE);
+  sys_allocate_user_mem((uint32)budPgVA_medhat, PAGE_SIZE);
 
-  return va;
+  return budPgVA_medhat;
 }
 //=================================
 // [2] DELETE EXISTING BUDDY SPACE:
@@ -149,17 +149,17 @@ void  delete_buddy_space(void *va)
 	//Comment the following line
 	//panic("delete_buddy_space() is not implemented yet...!!");
 
-  uint32 addr = (uint32)va;
-  if (addr < uheapPageAllocStart || addr >= uheapPageAllocBreak || (addr & (PAGE_SIZE - 1)) != 0)
-    panic("delete_buddy_space: invalid buddy page address %x", addr);
+  uint32 budAddr_medhat = (uint32)va;
+  if (budAddr_medhat < uheapPageAllocStart || budAddr_medhat >= uheapPageAllocBreak || (budAddr_medhat & (PAGE_SIZE - 1)) != 0)
+    panic("delete_buddy_space: invalid buddy page address %x", budAddr_medhat);
 
-  uint32 idx = (addr - USER_HEAP_START) / PAGE_SIZE;
-  if ((uheapAreas[ idx ].numPages & UHEAP_BUDDY) == 0)
-    panic("delete_buddy_space: the page at address %x is not a buddy page", addr);
+  uint32 budIdx_medhat = (budAddr_medhat - USER_HEAP_START) / PAGE_SIZE;
+  if ((gs_uhNodes_medhat[ budIdx_medhat ].holePgs_medhat & UH_BUDDY_MEDHAT) == 0)
+    panic("delete_buddy_space: the page at address %x is not a buddy page", budAddr_medhat);
 
-  sys_free_user_mem(addr, PAGE_SIZE);
-  uheapAreas[ idx ].numPages = 0;
-  uheap_add_free_area(idx, 1);
+  sys_free_user_mem(budAddr_medhat, PAGE_SIZE);
+  gs_uhNodes_medhat[ budIdx_medhat ].holePgs_medhat = 0;
+  uhPutHole_medhat(budIdx_medhat, 1);
 }
 
 /**************************************************/
@@ -187,14 +187,14 @@ void* malloc(uint32 size)
   if (size > USER_HEAP_MAX - USER_HEAP_START)
     return NULL;
 
-  uint32 numPages = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
-  void * va = uheap_alloc_pages(numPages);
-  if (va == NULL)
+  uint32 mlcPgs_medhat = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
+  void * mlcVA_medhat = uhTakePages_medhat(mlcPgs_medhat);
+  if (mlcVA_medhat == NULL)
     return NULL;
 
-  sys_allocate_user_mem((uint32)va, numPages * PAGE_SIZE);
+  sys_allocate_user_mem((uint32)mlcVA_medhat, mlcPgs_medhat * PAGE_SIZE);
 
-  return va;
+  return mlcVA_medhat;
 }
 
 //=================================
@@ -207,27 +207,27 @@ void free(void* virtual_address)
 	//Comment the following line
 	//panic("free() is not implemented yet...!!");
 
-  uint32 addr = (uint32)virtual_address;
-  if (addr < uheapPageAllocStart || addr >= uheapPageAllocBreak)
-    panic("free: invalid address %x", addr);
+  uint32 frAddr_medhat = (uint32)virtual_address;
+  if (frAddr_medhat < uheapPageAllocStart || frAddr_medhat >= uheapPageAllocBreak)
+    panic("free: invalid address %x", frAddr_medhat);
 
-  uint32 idx = (addr - USER_HEAP_START) / PAGE_SIZE;
-  if (uheapAreas[ idx ].numPages & UHEAP_BUDDY) {
-    if ((addr & (PAGE_SIZE - 1)) < META_DATA_SIZE)
-      panic("free: invalid address %x", addr);
+  uint32 frIdx_medhat = (frAddr_medhat - USER_HEAP_START) / PAGE_SIZE;
+  if (gs_uhNodes_medhat[ frIdx_medhat ].holePgs_medhat & UH_BUDDY_MEDHAT) {
+    if ((frAddr_medhat & (PAGE_SIZE - 1)) < META_DATA_SIZE)
+      panic("free: invalid address %x", frAddr_medhat);
     free_block(virtual_address);
   } else {
-    if ((addr & (PAGE_SIZE - 1)) != 0 || (uheapAreas[ idx ].numPages & UHEAP_ALLOCATED) == 0)
-      panic("free: invalid address %x", addr);
-    uint32 numPages = uheapAreas[ idx ].numPages & UHEAP_SIZE_MASK;
-    uheapAreas[ idx ].numPages = 0;
-    uheap_add_free_area(idx, numPages);
+    if ((frAddr_medhat & (PAGE_SIZE - 1)) != 0 || (gs_uhNodes_medhat[ frIdx_medhat ].holePgs_medhat & UH_TAKEN_MEDHAT) == 0)
+      panic("free: invalid address %x", frAddr_medhat);
+    uint32 frPgs_medhat = gs_uhNodes_medhat[ frIdx_medhat ].holePgs_medhat & UH_LEN_MASK_MEDHAT;
+    gs_uhNodes_medhat[ frIdx_medhat ].holePgs_medhat = 0;
+    uhPutHole_medhat(frIdx_medhat, frPgs_medhat);
 
-    sys_free_user_mem(addr, numPages * PAGE_SIZE);
+    sys_free_user_mem(frAddr_medhat, frPgs_medhat * PAGE_SIZE);
   }
 }
 
-static int32 uheapShareIDs[ NUM_OF_UHEAP_PAGES ];
+static int32 gs_uhShrIds_hind[ NUM_OF_UHEAP_PAGES ];
 
 //=================================
 // [5] ALLOCATE SHARED VARIABLE:
@@ -247,22 +247,22 @@ void* smalloc(char *sharedVarName, uint32 size, uint8 isWritable)
 
   if (size > USER_HEAP_MAX - USER_HEAP_START)
     return NULL;
-  uint32 numPages = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
-  void * va = uheap_alloc_pages(numPages);
-  if (va == NULL)
+  uint32 smPgs_hind = ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE;
+  void * smVA_hind = uhTakePages_medhat(smPgs_hind);
+  if (smVA_hind == NULL)
     return NULL;
 
-  int shareID = sys_create_shared_object(sharedVarName, size, isWritable, va);
-  if (shareID < 0) {
-    uint32 idx = ((uint32)va - USER_HEAP_START) / PAGE_SIZE;
-    uheapAreas[ idx ].numPages = 0;
-    uheap_add_free_area(idx, numPages);
+  int smShrId_hind = sys_create_shared_object(sharedVarName, size, isWritable, smVA_hind);
+  if (smShrId_hind < 0) {
+    uint32 smUndoIdx_hind = ((uint32)smVA_hind - USER_HEAP_START) / PAGE_SIZE;
+    gs_uhNodes_medhat[ smUndoIdx_hind ].holePgs_medhat = 0;
+    uhPutHole_medhat(smUndoIdx_hind, smPgs_hind);
     return NULL;
   }
 
-  uheapShareIDs[ ((uint32)va - USER_HEAP_START) / PAGE_SIZE ] = shareID;
+  gs_uhShrIds_hind[ ((uint32)smVA_hind - USER_HEAP_START) / PAGE_SIZE ] = smShrId_hind;
 
-  return va;
+  return smVA_hind;
 }
 
 //========================================
@@ -280,25 +280,25 @@ void* sget(int32 ownerEnvID, char *sharedVarName)
 	//Comment the following line
 	//panic("sget() is not implemented yet...!!");
 
-  int size = 0;
-  int shareID = sys_get_share_info(ownerEnvID, sharedVarName, &size);
-  if (shareID < 0 || size <= 0)
+  int sgSz_hind = 0;
+  int sgShrId_hind = sys_get_share_info(ownerEnvID, sharedVarName, &sgSz_hind);
+  if (sgShrId_hind < 0 || sgSz_hind <= 0)
     return NULL;
-  uint32 numPages = ROUNDUP((uint32)size, PAGE_SIZE) / PAGE_SIZE;
-  void * va = uheap_alloc_pages(numPages);
-  if (va == NULL)
+  uint32 sgPgs_hind = ROUNDUP((uint32)sgSz_hind, PAGE_SIZE) / PAGE_SIZE;
+  void * sgVA_hind = uhTakePages_medhat(sgPgs_hind);
+  if (sgVA_hind == NULL)
     return NULL;
 
-  if (sys_get_shared_object(shareID, va) < 0) {
-    uint32 idx = ((uint32)va - USER_HEAP_START) / PAGE_SIZE;
-    uheapAreas[ idx ].numPages = 0;
-    uheap_add_free_area(idx, numPages);
+  if (sys_get_shared_object(sgShrId_hind, sgVA_hind) < 0) {
+    uint32 sgUndoIdx_hind = ((uint32)sgVA_hind - USER_HEAP_START) / PAGE_SIZE;
+    gs_uhNodes_medhat[ sgUndoIdx_hind ].holePgs_medhat = 0;
+    uhPutHole_medhat(sgUndoIdx_hind, sgPgs_hind);
     return NULL;
   }
 
-  uheapShareIDs[ ((uint32)va - USER_HEAP_START) / PAGE_SIZE ] = shareID;
+  gs_uhShrIds_hind[ ((uint32)sgVA_hind - USER_HEAP_START) / PAGE_SIZE ] = sgShrId_hind;
 
-  return va;
+  return sgVA_hind;
 }
 
 
@@ -315,19 +315,19 @@ void sfree(void* virtual_address)
 	//Comment the following line
 	//panic("sfree() is not implemented yet...!!");
 
-  uint32 addr = (uint32)virtual_address;
-  if (addr < uheapPageAllocStart || addr >= uheapPageAllocBreak)
-    panic("sfree: invalid address %x", addr);
+  uint32 sfAddr_hindB = (uint32)virtual_address;
+  if (sfAddr_hindB < uheapPageAllocStart || sfAddr_hindB >= uheapPageAllocBreak)
+    panic("sfree: invalid address %x", sfAddr_hindB);
 
-  uint32 idx = (addr - USER_HEAP_START) / PAGE_SIZE;
-  if ((addr & (PAGE_SIZE - 1)) != 0 || (uheapAreas[ idx ].numPages & UHEAP_ALLOCATED) == 0 ||
-    (uheapAreas[ idx ].numPages & UHEAP_BUDDY) != 0 || uheapShareIDs[ idx ] == 0)
-    panic("sfree: invalid address %x", addr);
-  uint32 numPages = uheapAreas[ idx ].numPages & UHEAP_SIZE_MASK;
-  if (sys_delete_shared_object(uheapShareIDs[ idx ], (void *)addr) < 0)
-    panic("sfree: can't free the shared object at address %x", addr);
+  uint32 sfIdx_hindB = (sfAddr_hindB - USER_HEAP_START) / PAGE_SIZE;
+  if ((sfAddr_hindB & (PAGE_SIZE - 1)) != 0 || (gs_uhNodes_medhat[ sfIdx_hindB ].holePgs_medhat & UH_TAKEN_MEDHAT) == 0 ||
+    (gs_uhNodes_medhat[ sfIdx_hindB ].holePgs_medhat & UH_BUDDY_MEDHAT) != 0 || gs_uhShrIds_hind[ sfIdx_hindB ] == 0)
+    panic("sfree: invalid address %x", sfAddr_hindB);
+  uint32 sfPgs_hindB = gs_uhNodes_medhat[ sfIdx_hindB ].holePgs_medhat & UH_LEN_MASK_MEDHAT;
+  if (sys_delete_shared_object(gs_uhShrIds_hind[ sfIdx_hindB ], (void *)sfAddr_hindB) < 0)
+    panic("sfree: can't free the shared object at address %x", sfAddr_hindB);
 
-  uheapShareIDs[ idx ] = 0;
-  uheapAreas[ idx ].numPages = 0;
-  uheap_add_free_area(idx, numPages);
+  gs_uhShrIds_hind[ sfIdx_hindB ] = 0;
+  gs_uhNodes_medhat[ sfIdx_hindB ].holePgs_medhat = 0;
+  uhPutHole_medhat(sfIdx_hindB, sfPgs_hindB);
 }

@@ -37,127 +37,127 @@ void kheap_init()
 //==================================================================================//
 //============================ REQUIRED FUNCTIONS ==================================//
 //==================================================================================//
-#define PERM_BUDDY_PAGE 0x800
+#define PERM_BUDDY_PG_HM 0x800
 
-#define KHEAP_MAX_FRAMES (0x80000000/PAGE_SIZE)
+#define KH_FRAMES_LIMIT_HM (0x80000000/PAGE_SIZE)
 
-struct KHeapFreeArea {
-  uint32 numPages;
-  LIST_ENTRY(KHeapFreeArea) prev_next_info;
+struct KhHole_hm {
+  uint32 holePgs_hm;
+  LIST_ENTRY(KhHole_hm) prev_next_info;
 };
-LIST_HEAD(KHeapFreeAreaList, KHeapFreeArea);
+LIST_HEAD(KhHoleList_hm, KhHole_hm);
 
-static struct kspinlock kheapLock;
-static struct KHeapFreeAreaList kheapFreeAreas;
-static struct KHeapFreeArea kheapAreaNodes[ NUM_OF_KHEAP_PAGES ];
-static uint32 kheapAllocPages[ NUM_OF_KHEAP_PAGES ];
-static uint32 kheapFrameToVA[ KHEAP_MAX_FRAMES ];
+static struct kspinlock gs_khLk_hm;
+static struct KhHoleList_hm gs_khHoles_hm;
+static struct KhHole_hm gs_khHoleNodes_hm[ NUM_OF_KHEAP_PAGES ];
+static uint32 gs_khRunLen_hm[ NUM_OF_KHEAP_PAGES ];
+static uint32 gs_khFrameVA_hm[ KH_FRAMES_LIMIT_HM ];
 
-static void kheap_add_free_area(uint32 startIdx, uint32 numPages) {
-  struct KHeapFreeArea * prev = NULL;
-  struct KHeapFreeArea * next = LIST_FIRST(&kheapFreeAreas);
-  while (next != NULL && (uint32)(next - kheapAreaNodes) < startIdx) {
-    prev = next;
-    next = LIST_NEXT(next);
+static void khPutHole_hm(uint32 putIdx_hm, uint32 putPgs_hm) {
+  struct KhHole_hm * befHole_hm = NULL;
+  struct KhHole_hm * aftHoleIt_hm = LIST_FIRST(&gs_khHoles_hm);
+  while (aftHoleIt_hm != NULL && (uint32)(aftHoleIt_hm - gs_khHoleNodes_hm) < putIdx_hm) {
+    befHole_hm = aftHoleIt_hm;
+    aftHoleIt_hm = LIST_NEXT(aftHoleIt_hm);
   }
 
-  uint32 start = startIdx;
-  uint32 count = numPages;
-  struct KHeapFreeArea * after = prev;
-  if (prev != NULL && (uint32)(prev - kheapAreaNodes) + prev->numPages == start) {
-    start = (uint32)(prev - kheapAreaNodes);
-    count += prev->numPages;
-    after = LIST_PREV(prev);
-    LIST_REMOVE(&kheapFreeAreas, prev);
+  uint32 joinIdx_hm = putIdx_hm;
+  uint32 joinPgs_hm = putPgs_hm;
+  struct KhHole_hm * anchorHole_hm = befHole_hm;
+  if (befHole_hm != NULL && (uint32)(befHole_hm - gs_khHoleNodes_hm) + befHole_hm->holePgs_hm == joinIdx_hm) {
+    joinIdx_hm = (uint32)(befHole_hm - gs_khHoleNodes_hm);
+    joinPgs_hm += befHole_hm->holePgs_hm;
+    anchorHole_hm = LIST_PREV(befHole_hm);
+    LIST_REMOVE(&gs_khHoles_hm, befHole_hm);
   }
-  if (next != NULL && start + count == (uint32)(next - kheapAreaNodes)) {
-    count += next->numPages;
-    LIST_REMOVE(&kheapFreeAreas, next);
+  if (aftHoleIt_hm != NULL && joinIdx_hm + joinPgs_hm == (uint32)(aftHoleIt_hm - gs_khHoleNodes_hm)) {
+    joinPgs_hm += aftHoleIt_hm->holePgs_hm;
+    LIST_REMOVE(&gs_khHoles_hm, aftHoleIt_hm);
   }
 
-  if (KERNEL_HEAP_START + (start + count) * PAGE_SIZE == kheapPageAllocBreak) {
-    kheapPageAllocBreak = KERNEL_HEAP_START + start * PAGE_SIZE;
+  if (KERNEL_HEAP_START + (joinIdx_hm + joinPgs_hm) * PAGE_SIZE == kheapPageAllocBreak) {
+    kheapPageAllocBreak = KERNEL_HEAP_START + joinIdx_hm * PAGE_SIZE;
     return;
   }
 
-  struct KHeapFreeArea * area = &kheapAreaNodes[ start ];
-  area->numPages = count;
-  if (after == NULL) {
-    LIST_INSERT_HEAD(&kheapFreeAreas, area);
+  struct KhHole_hm * madeHole_hm = &gs_khHoleNodes_hm[ joinIdx_hm ];
+  madeHole_hm->holePgs_hm = joinPgs_hm;
+  if (anchorHole_hm == NULL) {
+    LIST_INSERT_HEAD(&gs_khHoles_hm, madeHole_hm);
   } else {
-    LIST_INSERT_AFTER(&kheapFreeAreas, after, area);
+    LIST_INSERT_AFTER(&gs_khHoles_hm, anchorHole_hm, madeHole_hm);
   }
 }
 
-static void * kheap_alloc_pages(uint32 numPages) {
-  struct KHeapFreeArea * area;
-  struct KHeapFreeArea * chosen = NULL;
-  struct KHeapFreeArea * worst = NULL;
-  uint32 startIdx;
+static void * khTakePages_hm(uint32 takePgs_hm) {
+  struct KhHole_hm * scanHoleIt_hm;
+  struct KhHole_hm * fitHole_hm = NULL;
+  struct KhHole_hm * bigHole_hm = NULL;
+  uint32 takeIdx_hm;
 
-  for (area = LIST_FIRST(&kheapFreeAreas); area != NULL; area = LIST_NEXT(area)) {
-    if (area->numPages == numPages) {
-      chosen = area;
+  for (scanHoleIt_hm = LIST_FIRST(&gs_khHoles_hm); scanHoleIt_hm != NULL; scanHoleIt_hm = LIST_NEXT(scanHoleIt_hm)) {
+    if (scanHoleIt_hm->holePgs_hm == takePgs_hm) {
+      fitHole_hm = scanHoleIt_hm;
       break;
     }
-    if (area->numPages > numPages && (worst == NULL || area->numPages > worst->numPages)) {
-      worst = area;
+    if (scanHoleIt_hm->holePgs_hm > takePgs_hm && (bigHole_hm == NULL || scanHoleIt_hm->holePgs_hm > bigHole_hm->holePgs_hm)) {
+      bigHole_hm = scanHoleIt_hm;
     }
   }
-  if (chosen == NULL)
-    chosen = worst;
-  if (chosen != NULL) {
-    startIdx = (uint32)(chosen - kheapAreaNodes);
-    uint32 remaining = chosen->numPages - numPages;
-    struct KHeapFreeArea * prev = LIST_PREV(chosen);
-    LIST_REMOVE(&kheapFreeAreas, chosen);
-    if (remaining > 0) {
-      struct KHeapFreeArea * rest = &kheapAreaNodes[ startIdx + numPages ];
-      rest->numPages = remaining;
-      if (prev == NULL) {
-        LIST_INSERT_HEAD(&kheapFreeAreas, rest);
+  if (fitHole_hm == NULL)
+    fitHole_hm = bigHole_hm;
+  if (fitHole_hm != NULL) {
+    takeIdx_hm = (uint32)(fitHole_hm - gs_khHoleNodes_hm);
+    uint32 leftPgs_hm = fitHole_hm->holePgs_hm - takePgs_hm;
+    struct KhHole_hm * prevHole_hm = LIST_PREV(fitHole_hm);
+    LIST_REMOVE(&gs_khHoles_hm, fitHole_hm);
+    if (leftPgs_hm > 0) {
+      struct KhHole_hm * tailHole_hm = &gs_khHoleNodes_hm[ takeIdx_hm + takePgs_hm ];
+      tailHole_hm->holePgs_hm = leftPgs_hm;
+      if (prevHole_hm == NULL) {
+        LIST_INSERT_HEAD(&gs_khHoles_hm, tailHole_hm);
       } else {
-        LIST_INSERT_AFTER(&kheapFreeAreas, prev, rest);
+        LIST_INSERT_AFTER(&gs_khHoles_hm, prevHole_hm, tailHole_hm);
       }
     }
   } else {
-    uint32 availPages = (KERNEL_HEAP_MAX - kheapPageAllocBreak) / PAGE_SIZE;
-    if (numPages > availPages)
+    uint32 roomPgs_hm = (KERNEL_HEAP_MAX - kheapPageAllocBreak) / PAGE_SIZE;
+    if (takePgs_hm > roomPgs_hm)
       return NULL;
-    startIdx = (kheapPageAllocBreak - KERNEL_HEAP_START) / PAGE_SIZE;
-    kheapPageAllocBreak += numPages * PAGE_SIZE;
+    takeIdx_hm = (kheapPageAllocBreak - KERNEL_HEAP_START) / PAGE_SIZE;
+    kheapPageAllocBreak += takePgs_hm * PAGE_SIZE;
   }
 
-  for (uint32 p = 0; p < numPages; ++p) {
-    uint32 va = KERNEL_HEAP_START + (startIdx + p) * PAGE_SIZE;
-    struct FrameInfo * ptr_fi = NULL;
-    allocate_frame(&ptr_fi);
-    map_frame(ptr_page_directory, ptr_fi, va, PERM_WRITEABLE);
+  for (uint32 mapPgIt_hm = 0; mapPgIt_hm < takePgs_hm; ++mapPgIt_hm) {
+    uint32 mapVA_hm = KERNEL_HEAP_START + (takeIdx_hm + mapPgIt_hm) * PAGE_SIZE;
+    struct FrameInfo * newFrm_hm = NULL;
+    allocate_frame(&newFrm_hm);
+    map_frame(ptr_page_directory, newFrm_hm, mapVA_hm, PERM_WRITEABLE);
 
-    uint32 frameNum = to_frame_number(ptr_fi);
-    if (frameNum >= KHEAP_MAX_FRAMES)
-      panic("kheap: physical frame #%d is beyond the capacity of the reverse map (%d frames)", frameNum, KHEAP_MAX_FRAMES);
-    kheapFrameToVA[ frameNum ] = va;
+    uint32 newFrmNo_hm = to_frame_number(newFrm_hm);
+    if (newFrmNo_hm >= KH_FRAMES_LIMIT_HM)
+      panic("kheap: physical frame #%d is beyond the capacity of the reverse map (%d frames)", newFrmNo_hm, KH_FRAMES_LIMIT_HM);
+    gs_khFrameVA_hm[ newFrmNo_hm ] = mapVA_hm;
   }
-  kheapAllocPages[ startIdx ] = numPages;
+  gs_khRunLen_hm[ takeIdx_hm ] = takePgs_hm;
 
-  return (void *)(KERNEL_HEAP_START + startIdx * PAGE_SIZE);
+  return (void *)(KERNEL_HEAP_START + takeIdx_hm * PAGE_SIZE);
 }
 
-static void kheap_unmap_pages(uint32 startIdx, uint32 numPages) {
-  for (uint32 p = 0; p < numPages; ++p) {
-    uint32 va = KERNEL_HEAP_START + (startIdx + p) * PAGE_SIZE;
-    uint32 * ptr_table = NULL;
-    struct FrameInfo * ptr_fi = get_frame_info(ptr_page_directory, va, &ptr_table);
-    if (ptr_fi != NULL) {
-      uint32 frameNum = to_frame_number(ptr_fi);
-      if (frameNum < KHEAP_MAX_FRAMES && kheapFrameToVA[ frameNum ] == va)
-        kheapFrameToVA[ frameNum ] = 0;
-      unmap_frame(ptr_page_directory, va);
-      invlpg((void *)va);
+static void khDropPages_hm(uint32 dropIdx_hm, uint32 dropPgs_hm) {
+  for (uint32 dropPgIt_hm = 0; dropPgIt_hm < dropPgs_hm; ++dropPgIt_hm) {
+    uint32 dropVA_hm = KERNEL_HEAP_START + (dropIdx_hm + dropPgIt_hm) * PAGE_SIZE;
+    uint32 * dropTbl_hm = NULL;
+    struct FrameInfo * dropFrm_hm = get_frame_info(ptr_page_directory, dropVA_hm, &dropTbl_hm);
+    if (dropFrm_hm != NULL) {
+      uint32 dropFrmNo_hm = to_frame_number(dropFrm_hm);
+      if (dropFrmNo_hm < KH_FRAMES_LIMIT_HM && gs_khFrameVA_hm[ dropFrmNo_hm ] == dropVA_hm)
+        gs_khFrameVA_hm[ dropFrmNo_hm ] = 0;
+      unmap_frame(ptr_page_directory, dropVA_hm);
+      invlpg((void *)dropVA_hm);
     }
   }
-  kheapAllocPages[ startIdx ] = 0;
+  gs_khRunLen_hm[ dropIdx_hm ] = 0;
 }
 
 /**************************************************/
@@ -170,21 +170,21 @@ void* create_buddy_space()
 	//Comment the following line
 	//panic("create_buddy_space() not implemented");
 
-  bool lock_already_held = holding_kspinlock(&kheapLock);
-  if (!lock_already_held) {
-    acquire_kspinlock(&kheapLock);
+  bool mkHadLk_hm = holding_kspinlock(&gs_khLk_hm);
+  if (!mkHadLk_hm) {
+    acquire_kspinlock(&gs_khLk_hm);
   }
 
-  void * va = kheap_alloc_pages(1);
-  if (va != NULL) {
-    pt_set_page_permissions(ptr_page_directory, (uint32)va, PERM_BUDDY_PAGE, 0);
+  void * budPgVA_hm = khTakePages_hm(1);
+  if (budPgVA_hm != NULL) {
+    pt_set_page_permissions(ptr_page_directory, (uint32)budPgVA_hm, PERM_BUDDY_PG_HM, 0);
   }
 
-  if (!lock_already_held) {
-    release_kspinlock(&kheapLock);
+  if (!mkHadLk_hm) {
+    release_kspinlock(&gs_khLk_hm);
   }
 
-  return va;
+  return budPgVA_hm;
 }
 
 void  delete_buddy_space(void *va)
@@ -194,30 +194,30 @@ void  delete_buddy_space(void *va)
 	//Comment the following line
 	//panic("delete_buddy_space() not implemented");
 
-  bool lock_already_held = holding_kspinlock(&kheapLock);
-  if (!lock_already_held) {
-    acquire_kspinlock(&kheapLock);
+  bool rmHadLk_hm = holding_kspinlock(&gs_khLk_hm);
+  if (!rmHadLk_hm) {
+    acquire_kspinlock(&gs_khLk_hm);
   }
 
-  uint32 addr = (uint32)va;
-  bool isInvalid = 1;
-  if (addr >= kheapPageAllocStart && addr < kheapPageAllocBreak && (addr & (PAGE_SIZE - 1)) == 0) {
-    int perm = pt_get_page_permissions(ptr_page_directory, addr);
-    if (perm != -1 && (perm & PERM_BUDDY_PAGE) && kheapAllocPages[ (addr - KERNEL_HEAP_START) / PAGE_SIZE ] == 1)
-      isInvalid = 0;
+  uint32 budAddr_hm = (uint32)va;
+  bool badBud_hm = 1;
+  if (budAddr_hm >= kheapPageAllocStart && budAddr_hm < kheapPageAllocBreak && (budAddr_hm & (PAGE_SIZE - 1)) == 0) {
+    int budPerm_hm = pt_get_page_permissions(ptr_page_directory, budAddr_hm);
+    if (budPerm_hm != -1 && (budPerm_hm & PERM_BUDDY_PG_HM) && gs_khRunLen_hm[ (budAddr_hm - KERNEL_HEAP_START) / PAGE_SIZE ] == 1)
+      badBud_hm = 0;
   }
-  if (!isInvalid) {
-    uint32 idx = (addr - KERNEL_HEAP_START) / PAGE_SIZE;
-    kheap_unmap_pages(idx, 1);
-    pt_set_page_permissions(ptr_page_directory, addr, 0, PERM_BUDDY_PAGE);
-    kheap_add_free_area(idx, 1);
+  if (!badBud_hm) {
+    uint32 budIdx_hm = (budAddr_hm - KERNEL_HEAP_START) / PAGE_SIZE;
+    khDropPages_hm(budIdx_hm, 1);
+    pt_set_page_permissions(ptr_page_directory, budAddr_hm, 0, PERM_BUDDY_PG_HM);
+    khPutHole_hm(budIdx_hm, 1);
   }
 
-  if (!lock_already_held) {
-    release_kspinlock(&kheapLock);
+  if (!rmHadLk_hm) {
+    release_kspinlock(&gs_khLk_hm);
   }
-  if (isInvalid)
-    panic("delete_buddy_space: invalid buddy page address %x", addr);
+  if (badBud_hm)
+    panic("delete_buddy_space: invalid buddy page address %x", budAddr_hm);
 }
 
 /**************************************************/
@@ -232,19 +232,19 @@ void* kmalloc(unsigned int size)
 
 	/*EFFICIENT IMPLEMENTATION ~O(#FREE BLOCKS + #ALLOCATED PAGES) IS REQUIRED */
 
-  void * va = NULL;
+  void * gotVA_hm = NULL;
 
-  acquire_kspinlock(&kheapLock);
+  acquire_kspinlock(&gs_khLk_hm);
   {
     if (size <= DYN_ALLOC_MAX_BLOCK_SIZE - META_DATA_SIZE) {
-      va = alloc_block(size);
+      gotVA_hm = alloc_block(size);
     } else if (size <= KERNEL_HEAP_MAX - KERNEL_HEAP_START) {
-      va = kheap_alloc_pages(ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE);
+      gotVA_hm = khTakePages_hm(ROUNDUP(size, PAGE_SIZE) / PAGE_SIZE);
     }
   }
-  release_kspinlock(&kheapLock);
+  release_kspinlock(&gs_khLk_hm);
 
-  return va;
+  return gotVA_hm;
 }
 
 void kfree(void* virtual_address)
@@ -256,36 +256,36 @@ void kfree(void* virtual_address)
 
 	/*EFFICIENT IMPLEMENTATION ~O(#FREE BLOCKS + #FREED PAGES) IS REQUIRED */
 
-  uint32 addr = (uint32)virtual_address;
-  bool isInvalid = 0;
+  uint32 freeAddr_hm = (uint32)virtual_address;
+  bool badFree_hm = 0;
 
-  acquire_kspinlock(&kheapLock);
+  acquire_kspinlock(&gs_khLk_hm);
   {
-    if (addr < kheapPageAllocStart || addr >= kheapPageAllocBreak) {
-      isInvalid = 1;
+    if (freeAddr_hm < kheapPageAllocStart || freeAddr_hm >= kheapPageAllocBreak) {
+      badFree_hm = 1;
     } else {
-      int perm = pt_get_page_permissions(ptr_page_directory, addr);
-      if (perm & PERM_BUDDY_PAGE) {
-        if ((addr & (PAGE_SIZE - 1)) < META_DATA_SIZE)
-          isInvalid = 1;
+      int freePerm_hm = pt_get_page_permissions(ptr_page_directory, freeAddr_hm);
+      if (freePerm_hm & PERM_BUDDY_PG_HM) {
+        if ((freeAddr_hm & (PAGE_SIZE - 1)) < META_DATA_SIZE)
+          badFree_hm = 1;
         else
           free_block(virtual_address);
       } else {
-        uint32 idx = (addr - KERNEL_HEAP_START) / PAGE_SIZE;
-        if ((addr & (PAGE_SIZE - 1)) != 0 || kheapAllocPages[ idx ] == 0) {
-          isInvalid = 1;
+        uint32 freeIdx_hm = (freeAddr_hm - KERNEL_HEAP_START) / PAGE_SIZE;
+        if ((freeAddr_hm & (PAGE_SIZE - 1)) != 0 || gs_khRunLen_hm[ freeIdx_hm ] == 0) {
+          badFree_hm = 1;
         } else {
-          uint32 numPages = kheapAllocPages[ idx ];
-          kheap_unmap_pages(idx, numPages);
-          kheap_add_free_area(idx, numPages);
+          uint32 freePgs_hm = gs_khRunLen_hm[ freeIdx_hm ];
+          khDropPages_hm(freeIdx_hm, freePgs_hm);
+          khPutHole_hm(freeIdx_hm, freePgs_hm);
         }
       }
     }
   }
-  release_kspinlock(&kheapLock);
+  release_kspinlock(&gs_khLk_hm);
 
-  if (isInvalid)
-    panic("kfree: invalid address %x", addr);
+  if (badFree_hm)
+    panic("kfree: invalid address %x", freeAddr_hm);
 }
 
 unsigned int kheap_physical_address(unsigned int virtual_address)
@@ -297,16 +297,16 @@ unsigned int kheap_physical_address(unsigned int virtual_address)
 
 	/*EFFICIENT IMPLEMENTATION ~O(1) IS REQUIRED */
 
-  uint32 * ptr_table = NULL;
-  get_page_table(ptr_page_directory, virtual_address, &ptr_table);
-  if (ptr_table == NULL)
+  uint32 * paTbl_hm = NULL;
+  get_page_table(ptr_page_directory, virtual_address, &paTbl_hm);
+  if (paTbl_hm == NULL)
     return 0;
 
-  uint32 entry = ptr_table[ PTX(virtual_address) ];
-  if ((entry & PERM_PRESENT) != PERM_PRESENT)
+  uint32 paEntry_hm = paTbl_hm[ PTX(virtual_address) ];
+  if ((paEntry_hm & PERM_PRESENT) != PERM_PRESENT)
     return 0;
 
-  return EXTRACT_ADDRESS(entry) + (virtual_address & (PAGE_SIZE - 1));
+  return EXTRACT_ADDRESS(paEntry_hm) + (virtual_address & (PAGE_SIZE - 1));
 }
 
 unsigned int kheap_virtual_address(unsigned int physical_address)
@@ -318,17 +318,17 @@ unsigned int kheap_virtual_address(unsigned int physical_address)
 
 	/*EFFICIENT IMPLEMENTATION ~O(1) IS REQUIRED */
 
-  uint32 frameNum = PPN(physical_address);
-  if (frameNum >= number_of_frames || frameNum >= KHEAP_MAX_FRAMES)
+  uint32 vaFrmNo_hm = PPN(physical_address);
+  if (vaFrmNo_hm >= number_of_frames || vaFrmNo_hm >= KH_FRAMES_LIMIT_HM)
     return 0;
-  uint32 pageVA = kheapFrameToVA[ frameNum ];
-  if (pageVA == 0)
-    return 0;
-
-  if (kheap_physical_address(pageVA) != (physical_address & ~(PAGE_SIZE - 1)))
+  uint32 ownerPgVA_hm = gs_khFrameVA_hm[ vaFrmNo_hm ];
+  if (ownerPgVA_hm == 0)
     return 0;
 
-  return pageVA + (physical_address & (PAGE_SIZE - 1));
+  if (kheap_physical_address(ownerPgVA_hm) != (physical_address & ~(PAGE_SIZE - 1)))
+    return 0;
+
+  return ownerPgVA_hm + (physical_address & (PAGE_SIZE - 1));
 }
 
 //=================================================================================//
@@ -357,60 +357,60 @@ void *krealloc(void *virtual_address, uint32 new_size)
     return NULL;
   }
 
-  uint32 addr = (uint32)virtual_address;
-  void * newVA = NULL;
-  uint32 oldSize = 0;
-  bool isInvalid = 0;
-  bool isDone = 0;
-  acquire_kspinlock(&kheapLock);
+  uint32 oldAddr_hmB = (uint32)virtual_address;
+  void * resVA_hmB = NULL;
+  uint32 prevSz_hmB = 0;
+  bool badRe_hmB = 0;
+  bool reDone_hmB = 0;
+  acquire_kspinlock(&gs_khLk_hm);
   {
-    if (addr < kheapPageAllocStart || addr >= kheapPageAllocBreak) {
-      isInvalid = 1;
-    } else if (pt_get_page_permissions(ptr_page_directory, addr) & PERM_BUDDY_PAGE) {
-      struct BlockMetaData * blk = (struct BlockMetaData *)(addr - META_DATA_SIZE);
-      if ((addr & (PAGE_SIZE - 1)) < META_DATA_SIZE || blk->is_free) {
-        isInvalid = 1;
+    if (oldAddr_hmB < kheapPageAllocStart || oldAddr_hmB >= kheapPageAllocBreak) {
+      badRe_hmB = 1;
+    } else if (pt_get_page_permissions(ptr_page_directory, oldAddr_hmB) & PERM_BUDDY_PG_HM) {
+      struct BlockMetaData * smallBlk_hmB = (struct BlockMetaData *)(oldAddr_hmB - META_DATA_SIZE);
+      if ((oldAddr_hmB & (PAGE_SIZE - 1)) < META_DATA_SIZE || smallBlk_hmB->is_free) {
+        badRe_hmB = 1;
       } else if (new_size <= DYN_ALLOC_MAX_BLOCK_SIZE - META_DATA_SIZE) {
-        newVA = realloc_block(virtual_address, new_size);
-        isDone = 1;
+        resVA_hmB = realloc_block(virtual_address, new_size);
+        reDone_hmB = 1;
       } else {
-        oldSize = get_block_size(virtual_address) - META_DATA_SIZE;
+        prevSz_hmB = get_block_size(virtual_address) - META_DATA_SIZE;
       }
     } else {
-      uint32 idx = (addr - KERNEL_HEAP_START) / PAGE_SIZE;
-      if ((addr & (PAGE_SIZE - 1)) != 0 || kheapAllocPages[ idx ] == 0) {
-        isInvalid = 1;
+      uint32 reIdx_hmB = (oldAddr_hmB - KERNEL_HEAP_START) / PAGE_SIZE;
+      if ((oldAddr_hmB & (PAGE_SIZE - 1)) != 0 || gs_khRunLen_hm[ reIdx_hmB ] == 0) {
+        badRe_hmB = 1;
       } else {
-        uint32 oldPages = kheapAllocPages[ idx ];
-        oldSize = oldPages * PAGE_SIZE;
+        uint32 prevPgs_hmB = gs_khRunLen_hm[ reIdx_hmB ];
+        prevSz_hmB = prevPgs_hmB * PAGE_SIZE;
         if (new_size > DYN_ALLOC_MAX_BLOCK_SIZE - META_DATA_SIZE && new_size <= KERNEL_HEAP_MAX - KERNEL_HEAP_START) {
-          uint32 newPages = ROUNDUP(new_size, PAGE_SIZE) / PAGE_SIZE;
-          if (newPages == oldPages) {
-            newVA = virtual_address;
-            isDone = 1;
-          } else if (newPages < oldPages) {
-            kheap_unmap_pages(idx + newPages, oldPages - newPages);
-            kheapAllocPages[ idx ] = newPages;
-            kheap_add_free_area(idx + newPages, oldPages - newPages);
-            newVA = virtual_address;
-            isDone = 1;
+          uint32 wantPgs_hmB = ROUNDUP(new_size, PAGE_SIZE) / PAGE_SIZE;
+          if (wantPgs_hmB == prevPgs_hmB) {
+            resVA_hmB = virtual_address;
+            reDone_hmB = 1;
+          } else if (wantPgs_hmB < prevPgs_hmB) {
+            khDropPages_hm(reIdx_hmB + wantPgs_hmB, prevPgs_hmB - wantPgs_hmB);
+            gs_khRunLen_hm[ reIdx_hmB ] = wantPgs_hmB;
+            khPutHole_hm(reIdx_hmB + wantPgs_hmB, prevPgs_hmB - wantPgs_hmB);
+            resVA_hmB = virtual_address;
+            reDone_hmB = 1;
           }
         }
       }
     }
   }
-  release_kspinlock(&kheapLock);
+  release_kspinlock(&gs_khLk_hm);
 
-  if (isInvalid)
+  if (badRe_hmB)
     return NULL;
-  if (isDone)
-    return newVA;
+  if (reDone_hmB)
+    return resVA_hmB;
 
-  newVA = kmalloc(new_size);
-  if (newVA == NULL)
+  resVA_hmB = kmalloc(new_size);
+  if (resVA_hmB == NULL)
     return NULL;
-  memcpy(newVA, virtual_address, (oldSize < new_size) ? oldSize : new_size);
+  memcpy(resVA_hmB, virtual_address, (prevSz_hmB < new_size) ? prevSz_hmB : new_size);
   kfree(virtual_address);
 
-  return newVA;
+  return resVA_hmB;
 }

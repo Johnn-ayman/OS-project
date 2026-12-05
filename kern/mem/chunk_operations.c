@@ -170,14 +170,14 @@ void allocate_user_mem(struct Env* e, uint32 virtual_address, uint32 size)
 	//Comment the following line
 	//panic("allocate_user_mem() is not implemented yet...!!");
 
-  uint32 start_va = ROUNDDOWN(virtual_address, PAGE_SIZE);
-  uint32 end_va = ROUNDUP(virtual_address + size, PAGE_SIZE);
-  for (uint32 va = start_va; va < end_va; va += PAGE_SIZE) {
-    uint32 * ptr_table = NULL;
-    if (get_page_table(e->env_page_directory, va, &ptr_table) == TABLE_NOT_EXIST) {
-      create_page_table(e->env_page_directory, va);
+  uint32 mrkFrom_medhat = ROUNDDOWN(virtual_address, PAGE_SIZE);
+  uint32 mrkEnd_medhat = ROUNDUP(virtual_address + size, PAGE_SIZE);
+  for (uint32 mrkVAIt_medhat = mrkFrom_medhat; mrkVAIt_medhat < mrkEnd_medhat; mrkVAIt_medhat += PAGE_SIZE) {
+    uint32 * mrkTbl_medhat = NULL;
+    if (get_page_table(e->env_page_directory, mrkVAIt_medhat, &mrkTbl_medhat) == TABLE_NOT_EXIST) {
+      create_page_table(e->env_page_directory, mrkVAIt_medhat);
     }
-    pt_set_page_permissions(e->env_page_directory, va, PERM_UHPAGE, 0);
+    pt_set_page_permissions(e->env_page_directory, mrkVAIt_medhat, PERM_UHPAGE, 0);
   }
 }
 
@@ -191,19 +191,19 @@ void free_user_mem(struct Env* e, uint32 virtual_address, uint32 size)
 	//Comment the following line
 	//panic("free_user_mem() is not implemented yet...!!");
 
-  uint32 start_va = ROUNDDOWN(virtual_address, PAGE_SIZE);
-  uint32 end_va = ROUNDUP(virtual_address + size, PAGE_SIZE);
-  for (uint32 va = start_va; va < end_va; va += PAGE_SIZE) {
-    pf_remove_env_page(e, va);
-    uint32 * ptr_table = NULL;
-    get_page_table(e->env_page_directory, va, &ptr_table);
-    if (ptr_table == NULL)
+  uint32 clrFrom_medhat = ROUNDDOWN(virtual_address, PAGE_SIZE);
+  uint32 clrEnd_medhat = ROUNDUP(virtual_address + size, PAGE_SIZE);
+  for (uint32 clrVAIt_medhat = clrFrom_medhat; clrVAIt_medhat < clrEnd_medhat; clrVAIt_medhat += PAGE_SIZE) {
+    pf_remove_env_page(e, clrVAIt_medhat);
+    uint32 * clrTbl_medhat = NULL;
+    get_page_table(e->env_page_directory, clrVAIt_medhat, &clrTbl_medhat);
+    if (clrTbl_medhat == NULL)
       continue;
 
-    if (get_frame_info(e->env_page_directory, va, &ptr_table) != NULL) {
-      env_page_ws_invalidate(e, va);
+    if (get_frame_info(e->env_page_directory, clrVAIt_medhat, &clrTbl_medhat) != NULL) {
+      env_page_ws_invalidate(e, clrVAIt_medhat);
     }
-    pt_set_page_permissions(e->env_page_directory, va, 0, PERM_UHPAGE);
+    pt_set_page_permissions(e->env_page_directory, clrVAIt_medhat, 0, PERM_UHPAGE);
   }
 
 #if USE_KHEAP

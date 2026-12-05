@@ -687,17 +687,17 @@ void sched_set_starv_thresh(uint32 starvThresh)
 	//Comment the following line
 	//panic("sched_set_starv_thresh() is not implemented yet...!!");
 
-    extern uint32 mlfq_starv_thresh;
-    bool lock_already_held = holding_kspinlock( &ProcessQueues.qlock );
+    extern uint32 g_starvLim_hazem;
+    bool limHadLk_hazem = holding_kspinlock( &ProcessQueues.qlock );
 
-    if( !lock_already_held )
+    if( !limHadLk_hazem )
     {
         acquire_kspinlock( &ProcessQueues.qlock );
     }
     {
-        mlfq_starv_thresh = starvThresh;
+        g_starvLim_hazem = starvThresh;
     }
-    if( !lock_already_held )
+    if( !limHadLk_hazem )
     {
         release_kspinlock( &ProcessQueues.qlock );
     }

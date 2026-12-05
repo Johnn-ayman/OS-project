@@ -42,7 +42,7 @@ void free_mailbox_handle(struct Env* e, struct MailboxHandle* mailboxHandle);
 /*Kernel IPC Functions*/
 int ipc_create_env_mailbox(struct Env *e, uint32 size);
 int ipc_delete_env_mailbox(struct Env *e);
-int ipc_delete_env_public_mailboxes(struct Env *e);
+int wipeEnvBoxes_ahmedB(struct Env *quitEnv_ahmedB);
 int ipc_get_mailbox(uint32 mailboxHandle, struct Mailbox **mb, uint8 connectType);
 
 /*Kernel IPC System Calls*/

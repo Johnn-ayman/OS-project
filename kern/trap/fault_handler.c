@@ -171,10 +171,10 @@ void fault_handler(struct Trapframe *tf)
 			//(e.g. pointing to unmarked user heap page, kernel or wrong access rights),
 			//your code is here
 
-            int fault_perms = pt_get_page_permissions(faulted_env->env_page_directory, fault_va);
+            int badPerm_john = pt_get_page_permissions(faulted_env->env_page_directory, fault_va);
             if (CHECK_IF_KERNEL_ADDRESS(fault_va) ||
-                (fault_va >= USER_HEAP_START && fault_va < USER_HEAP_MAX && (fault_perms & PERM_UHPAGE) == 0) ||
-                ((fault_perms & PERM_PRESENT) && !(fault_perms & PERM_WRITEABLE))) {
+                (fault_va >= USER_HEAP_START && fault_va < USER_HEAP_MAX && (badPerm_john & PERM_UHPAGE) == 0) ||
+                ((badPerm_john & PERM_PRESENT) && !(badPerm_john & PERM_WRITEABLE))) {
                 env_exit();
             }
 
@@ -265,50 +265,50 @@ int get_optimal_num_faults(struct WS_List *initWorkingSet, int maxWSSize, struct
 
 #if USE_KHEAP
 
-static void __evict_ws_page(struct Env *e, struct WorkingSetElement *victim) {
-    uint32 victim_va = victim->virtual_address;
-    if (pt_get_page_permissions(e->env_page_directory, victim_va) & PERM_MODIFIED) {
-        uint32 *ptr_table = NULL;
-        struct FrameInfo *ptr_frame_info = get_frame_info(e->env_page_directory, victim_va, &ptr_table);
-        pf_update_env_page(e, victim_va, ptr_frame_info);
+static void wsKickOut_john(struct Env *kickEnv_john, struct WorkingSetElement *kickElem_john) {
+    uint32 kickVA_john = kickElem_john->virtual_address;
+    if (pt_get_page_permissions(kickEnv_john->env_page_directory, kickVA_john) & PERM_MODIFIED) {
+        uint32 *kickTbl_john = NULL;
+        struct FrameInfo *kickFrm_john = get_frame_info(kickEnv_john->env_page_directory, kickVA_john, &kickTbl_john);
+        pf_update_env_page(kickEnv_john, kickVA_john, kickFrm_john);
     }
-    unmap_frame(e->env_page_directory, victim_va);
+    unmap_frame(kickEnv_john->env_page_directory, kickVA_john);
 }
 
-static void __load_ws_page(struct Env *e, uint32 page_va) {
-    struct FrameInfo *ptr_frame_info = NULL;
-    allocate_frame(&ptr_frame_info);
-    map_frame(e->env_page_directory, ptr_frame_info, page_va, PERM_USER | PERM_WRITEABLE);
+static void wsBringIn_john(struct Env *inEnv_john, uint32 inVA_john) {
+    struct FrameInfo *inFrm_john = NULL;
+    allocate_frame(&inFrm_john);
+    map_frame(inEnv_john->env_page_directory, inFrm_john, inVA_john, PERM_USER | PERM_WRITEABLE);
 
-    int ret = pf_read_env_page(e, (void *)page_va);
-    if (ret == E_PAGE_NOT_EXIST_IN_PF) {
-        if ((page_va >= USER_HEAP_START && page_va < USER_HEAP_MAX) || (page_va >= USTACKBOTTOM && page_va < USTACKTOP)) {
-            memset((void *)page_va, 0, PAGE_SIZE);
+    int inRes_john = pf_read_env_page(inEnv_john, (void *)inVA_john);
+    if (inRes_john == E_PAGE_NOT_EXIST_IN_PF) {
+        if ((inVA_john >= USER_HEAP_START && inVA_john < USER_HEAP_MAX) || (inVA_john >= USTACKBOTTOM && inVA_john < USTACKTOP)) {
+            memset((void *)inVA_john, 0, PAGE_SIZE);
         } else {
-            unmap_frame(e->env_page_directory, page_va);
+            unmap_frame(inEnv_john->env_page_directory, inVA_john);
             env_exit();
         }
     }
 }
 
-static void __lru_move_active_overflow_to_second(struct Env *e) {
-    uint32 activeMaxSize = e->page_WS_max_size - e->page_2nd_WS_size;
-    if (LIST_SIZE(&(e->page_WS_active_list)) >= activeMaxSize) {
-        struct WorkingSetElement *overflow = LIST_LAST(&(e->page_WS_active_list));
-        LIST_REMOVE(&(e->page_WS_active_list), overflow);
-        pt_set_page_permissions(e->env_page_directory, overflow->virtual_address, 0, PERM_PRESENT);
-        LIST_INSERT_HEAD(&(e->page_WS_second_list), overflow);
+static void lruDemote_john(struct Env *demEnv_john) {
+    uint32 actCap_john = demEnv_john->page_WS_max_size - demEnv_john->page_2nd_WS_size;
+    if (LIST_SIZE(&(demEnv_john->page_WS_active_list)) >= actCap_john) {
+        struct WorkingSetElement *demElem_john = LIST_LAST(&(demEnv_john->page_WS_active_list));
+        LIST_REMOVE(&(demEnv_john->page_WS_active_list), demElem_john);
+        pt_set_page_permissions(demEnv_john->env_page_directory, demElem_john->virtual_address, 0, PERM_PRESENT);
+        LIST_INSERT_HEAD(&(demEnv_john->page_WS_second_list), demElem_john);
     }
 }
 
-static int __lru_handle_second_list_hit(struct Env *e, uint32 page_va) {
-    struct WorkingSetElement *wse = NULL;
-    LIST_FOREACH(wse, &(e->page_WS_second_list), WorkingSetElement) {
-        if (ROUNDDOWN(wse->virtual_address, PAGE_SIZE) == page_va) {
-            LIST_REMOVE(&(e->page_WS_second_list), wse);
-            __lru_move_active_overflow_to_second(e);
-            pt_set_page_permissions(e->env_page_directory, page_va, PERM_PRESENT, 0);
-            LIST_INSERT_HEAD(&(e->page_WS_active_list), wse);
+static int lruRescue_john(struct Env *resEnv_john, uint32 resVA_john) {
+    struct WorkingSetElement *resElemIt_john = NULL;
+    LIST_FOREACH(resElemIt_john, &(resEnv_john->page_WS_second_list), WorkingSetElement) {
+        if (ROUNDDOWN(resElemIt_john->virtual_address, PAGE_SIZE) == resVA_john) {
+            LIST_REMOVE(&(resEnv_john->page_WS_second_list), resElemIt_john);
+            lruDemote_john(resEnv_john);
+            pt_set_page_permissions(resEnv_john->env_page_directory, resVA_john, PERM_PRESENT, 0);
+            LIST_INSERT_HEAD(&(resEnv_john->page_WS_active_list), resElemIt_john);
             return 1;
         }
     }
@@ -335,21 +335,21 @@ void page_fault_handler(struct Env * faulted_env, uint32 fault_va)
 			//Comment the following line
 			//panic("page_fault_handler().FIFO PLACEMENT is not implemented yet...!!");
 
-            uint32 page_va = ROUNDDOWN(fault_va, PAGE_SIZE);
-            struct FrameInfo *ptr_frame_info = NULL;
-            allocate_frame(&ptr_frame_info);
-            map_frame(faulted_env->env_page_directory, ptr_frame_info, page_va, PERM_USER | PERM_WRITEABLE);
-            int ret = pf_read_env_page(faulted_env, (void *)page_va);
-            if (ret == E_PAGE_NOT_EXIST_IN_PF) {
-                if ((page_va >= USER_HEAP_START && page_va < USER_HEAP_MAX) || (page_va >= USTACKBOTTOM && page_va < USTACKTOP)) {
-                    memset((void *)page_va, 0, PAGE_SIZE);
+            uint32 plcVA_john = ROUNDDOWN(fault_va, PAGE_SIZE);
+            struct FrameInfo *plcFrm_john = NULL;
+            allocate_frame(&plcFrm_john);
+            map_frame(faulted_env->env_page_directory, plcFrm_john, plcVA_john, PERM_USER | PERM_WRITEABLE);
+            int plcRes_john = pf_read_env_page(faulted_env, (void *)plcVA_john);
+            if (plcRes_john == E_PAGE_NOT_EXIST_IN_PF) {
+                if ((plcVA_john >= USER_HEAP_START && plcVA_john < USER_HEAP_MAX) || (plcVA_john >= USTACKBOTTOM && plcVA_john < USTACKTOP)) {
+                    memset((void *)plcVA_john, 0, PAGE_SIZE);
                 } else {
-                    unmap_frame(faulted_env->env_page_directory, page_va);
+                    unmap_frame(faulted_env->env_page_directory, plcVA_john);
                     env_exit();
                 }
             }
-            struct WorkingSetElement *wse = env_page_ws_list_create_element(faulted_env, page_va);
-            LIST_INSERT_TAIL(&(faulted_env->page_WS_active_list), wse);
+            struct WorkingSetElement *plcElem_john = env_page_ws_list_create_element(faulted_env, plcVA_john);
+            LIST_INSERT_TAIL(&(faulted_env->page_WS_active_list), plcElem_john);
             if (LIST_SIZE(&(faulted_env->page_WS_active_list)) == faulted_env->page_WS_max_size) {
                 faulted_env->page_last_WS_element = LIST_FIRST(&(faulted_env->page_WS_active_list));
             } else {
@@ -363,12 +363,12 @@ void page_fault_handler(struct Env * faulted_env, uint32 fault_va)
 			//Comment the following line
 			//panic("page_fault_handler().LRU PLACEMENT is not implemented yet...!!");
 
-            uint32 page_va = ROUNDDOWN(fault_va, PAGE_SIZE);
-            if (!__lru_handle_second_list_hit(faulted_env, page_va)) {
-                __lru_move_active_overflow_to_second(faulted_env);
-                __load_ws_page(faulted_env, page_va);
-                struct WorkingSetElement *wse = env_page_ws_list_create_element(faulted_env, page_va);
-                LIST_INSERT_HEAD(&(faulted_env->page_WS_active_list), wse);
+            uint32 lruPlcVA_john = ROUNDDOWN(fault_va, PAGE_SIZE);
+            if (!lruRescue_john(faulted_env, lruPlcVA_john)) {
+                lruDemote_john(faulted_env);
+                wsBringIn_john(faulted_env, lruPlcVA_john);
+                struct WorkingSetElement *lruPlcElem_john = env_page_ws_list_create_element(faulted_env, lruPlcVA_john);
+                LIST_INSERT_HEAD(&(faulted_env->page_WS_active_list), lruPlcElem_john);
             }
 		}
 	}
@@ -380,15 +380,15 @@ void page_fault_handler(struct Env * faulted_env, uint32 fault_va)
 			//Your code is here
 			//Comment the following line
 			//panic("page_fault_handler().FIFO REPLACEMENT is not implemented yet...!!");
-            uint32 page_va = ROUNDDOWN(fault_va, PAGE_SIZE);
+            uint32 repVA_john = ROUNDDOWN(fault_va, PAGE_SIZE);
             victimWSElement = LIST_FIRST(&(faulted_env->page_WS_active_list));
 
             LIST_REMOVE(&(faulted_env->page_WS_active_list), victimWSElement);
-            __evict_ws_page(faulted_env, victimWSElement);
+            wsKickOut_john(faulted_env, victimWSElement);
             kfree(victimWSElement);
-            __load_ws_page(faulted_env, page_va);
-            struct WorkingSetElement *wse = env_page_ws_list_create_element(faulted_env, page_va);
-            LIST_INSERT_TAIL(&(faulted_env->page_WS_active_list), wse);
+            wsBringIn_john(faulted_env, repVA_john);
+            struct WorkingSetElement *repElem_john = env_page_ws_list_create_element(faulted_env, repVA_john);
+            LIST_INSERT_TAIL(&(faulted_env->page_WS_active_list), repElem_john);
             faulted_env->page_last_WS_element = LIST_FIRST(&(faulted_env->page_WS_active_list));
 		}
 		else if (isPageReplacmentAlgorithmLRU(PG_REP_LRU_LISTS_APPROX))
@@ -398,19 +398,19 @@ void page_fault_handler(struct Env * faulted_env, uint32 fault_va)
 			//Comment the following line
 			//panic("page_fault_handler().LRU REPLACEMENT is not implemented yet...!!");
 
-            uint32 page_va = ROUNDDOWN(fault_va, PAGE_SIZE);
-            if (!__lru_handle_second_list_hit(faulted_env, page_va)) {
+            uint32 lruRepVA_john = ROUNDDOWN(fault_va, PAGE_SIZE);
+            if (!lruRescue_john(faulted_env, lruRepVA_john)) {
                 victimWSElement = LIST_LAST(&(faulted_env->page_WS_second_list));
                 if (victimWSElement == NULL)
                     panic("page_fault_handler: LRU replacement with an empty 2nd list (page_2nd_WS_size = %d)", faulted_env->page_2nd_WS_size);
                 LIST_REMOVE(&(faulted_env->page_WS_second_list), victimWSElement);
-                __evict_ws_page(faulted_env, victimWSElement);
+                wsKickOut_john(faulted_env, victimWSElement);
                 kfree(victimWSElement);
-                __lru_move_active_overflow_to_second(faulted_env);
+                lruDemote_john(faulted_env);
 
-                __load_ws_page(faulted_env, page_va);
-                struct WorkingSetElement *wse = env_page_ws_list_create_element(faulted_env, page_va);
-                LIST_INSERT_HEAD(&(faulted_env->page_WS_active_list), wse);
+                wsBringIn_john(faulted_env, lruRepVA_john);
+                struct WorkingSetElement *lruRepElem_john = env_page_ws_list_create_element(faulted_env, lruRepVA_john);
+                LIST_INSERT_HEAD(&(faulted_env->page_WS_active_list), lruRepElem_john);
             }
 		}
 	}

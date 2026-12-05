@@ -466,20 +466,20 @@ void env_start(void)
 }
 
 #if USE_KHEAP
-static char *dead_kstack[NENV];
+static char *gs_oldStacks_hazemB[NENV];
 
-static uint32 env_find_share_mapping(struct Env * e, struct Share * share) {
-  uint32 frameAddr = to_physical_address(share->framesStorage[ 0 ]);
-  for (uint32 tva = USER_HEAP_START; tva < USER_HEAP_MAX; tva += PTSIZE) {
-    uint32 pde = e->env_page_directory[ PDX(tva) ];
-    if ((pde & PERM_PRESENT) == 0)
+static uint32 findShrVA_hazemB(struct Env * mapEnv_hazemB, struct Share * mapShr_hazemB) {
+  uint32 firstPA_hazemB = to_physical_address(mapShr_hazemB->framesStorage[ 0 ]);
+  for (uint32 tblVAIt_hazemB = USER_HEAP_START; tblVAIt_hazemB < USER_HEAP_MAX; tblVAIt_hazemB += PTSIZE) {
+    uint32 mapPde_hazemB = mapEnv_hazemB->env_page_directory[ PDX(tblVAIt_hazemB) ];
+    if ((mapPde_hazemB & PERM_PRESENT) == 0)
       continue;
-    uint32 * ptr_table = (uint32 *)kheap_virtual_address(EXTRACT_ADDRESS(pde));
-    if (ptr_table == NULL)
+    uint32 * mapTbl_hazemB = (uint32 *)kheap_virtual_address(EXTRACT_ADDRESS(mapPde_hazemB));
+    if (mapTbl_hazemB == NULL)
       continue;
-    for (uint32 i = 0; i < NPTENTRIES; i++) {
-      if ((ptr_table[ i ] & PERM_PRESENT) && EXTRACT_ADDRESS(ptr_table[ i ]) == frameAddr)
-        return tva + i * PAGE_SIZE;
+    for (uint32 pteIt_hazemB = 0; pteIt_hazemB < NPTENTRIES; pteIt_hazemB++) {
+      if ((mapTbl_hazemB[ pteIt_hazemB ] & PERM_PRESENT) && EXTRACT_ADDRESS(mapTbl_hazemB[ pteIt_hazemB ]) == firstPA_hazemB)
+        return tblVAIt_hazemB + pteIt_hazemB * PAGE_SIZE;
     }
   }
 
@@ -505,64 +505,64 @@ void env_free(struct Env *e)
 		//panic("env_free() is not implemented yet...!!");
 
 #if USE_KHEAP
-    bool isCurrent = (e == get_cpu_proc());
+    bool selfExit_hazemB = (e == get_cpu_proc());
     ipc_delete_env_mailbox(e);
 
-    if (isCurrent)
+    if (selfExit_hazemB)
       switchkvm();
-    struct WorkingSetElement * wse = NULL;
-    while ((wse = LIST_FIRST(&(e->page_WS_active_list))) != NULL) {
-      unmap_frame(e->env_page_directory, wse->virtual_address);
-      LIST_REMOVE(&(e->page_WS_active_list), wse);
-      kfree(wse);
+    struct WorkingSetElement * wsNodeIt_hazemB = NULL;
+    while ((wsNodeIt_hazemB = LIST_FIRST(&(e->page_WS_active_list))) != NULL) {
+      unmap_frame(e->env_page_directory, wsNodeIt_hazemB->virtual_address);
+      LIST_REMOVE(&(e->page_WS_active_list), wsNodeIt_hazemB);
+      kfree(wsNodeIt_hazemB);
     }
-    while ((wse = LIST_FIRST(&(e->page_WS_second_list))) != NULL) {
-      unmap_frame(e->env_page_directory, wse->virtual_address);
-      LIST_REMOVE(&(e->page_WS_second_list), wse);
-      kfree(wse);
+    while ((wsNodeIt_hazemB = LIST_FIRST(&(e->page_WS_second_list))) != NULL) {
+      unmap_frame(e->env_page_directory, wsNodeIt_hazemB->virtual_address);
+      LIST_REMOVE(&(e->page_WS_second_list), wsNodeIt_hazemB);
+      kfree(wsNodeIt_hazemB);
     }
     e->page_last_WS_element = NULL;
 
-    int isFound = 1;
-    while (isFound) {
-      isFound = 0;
-      uint32 shareVA = 0;
-      int32 shareID = 0;
+    int moreShr_hazemB = 1;
+    while (moreShr_hazemB) {
+      moreShr_hazemB = 0;
+      uint32 goneVA_hazemB = 0;
+      int32 goneId_hazemB = 0;
       acquire_kspinlock(&AllShares.shareslock);
       {
-        struct Share * share = NULL;
-        LIST_FOREACH(share, &(AllShares.shares_list), Share) {
-          shareVA = env_find_share_mapping(e, share);
-          if (shareVA != 0) {
-            shareID = share->ID;
-            isFound = 1;
+        struct Share * goneShrIt_hazemB = NULL;
+        LIST_FOREACH(goneShrIt_hazemB, &(AllShares.shares_list), Share) {
+          goneVA_hazemB = findShrVA_hazemB(e, goneShrIt_hazemB);
+          if (goneVA_hazemB != 0) {
+            goneId_hazemB = goneShrIt_hazemB->ID;
+            moreShr_hazemB = 1;
             break;
           }
         }
       }
       release_kspinlock(&AllShares.shareslock);
-      if (isFound && delete_shared_object(e, shareID, (void *)shareVA) < 0)
+      if (moreShr_hazemB && delete_shared_object(e, goneId_hazemB, (void *)goneVA_hazemB) < 0)
         break;
     }
-    ipc_delete_env_public_mailboxes(e);
+    wipeEnvBoxes_ahmedB(e);
 
-    for (uint32 pdeno = 0; pdeno < PDX(USER_TOP); pdeno++) {
-      uint32 pde = e->env_page_directory[ pdeno ];
-      if ((pde & PERM_PRESENT) == PERM_PRESENT) {
-        kfree((void *)kheap_virtual_address(EXTRACT_ADDRESS(pde)));
+    for (uint32 dirIt_hazemB = 0; dirIt_hazemB < PDX(USER_TOP); dirIt_hazemB++) {
+      uint32 goneEntry_hazemB = e->env_page_directory[ dirIt_hazemB ];
+      if ((goneEntry_hazemB & PERM_PRESENT) == PERM_PRESENT) {
+        kfree((void *)kheap_virtual_address(EXTRACT_ADDRESS(goneEntry_hazemB)));
       }
-      e->env_page_directory[ pdeno ] = 0;
+      e->env_page_directory[ dirIt_hazemB ] = 0;
     }
     kfree(e->env_page_directory);
     e->env_page_directory = NULL;
 
-    if (!isCurrent) {
+    if (!selfExit_hazemB) {
       delete_user_kern_stack(e);
     } else {
-      int slot = e - envs;
-      if (dead_kstack[ slot ] != NULL)
-        panic("env_free: the kernel stack of env slot %d is already waiting to be freed", slot);
-      dead_kstack[ slot ] = e->kstack;
+      int exitSlot_hazemB = e - envs;
+      if (gs_oldStacks_hazemB[ exitSlot_hazemB ] != NULL)
+        panic("env_free: the kernel stack of env slot %d is already waiting to be freed", exitSlot_hazemB);
+      gs_oldStacks_hazemB[ exitSlot_hazemB ] = e->kstack;
     }
 #endif
 	}
@@ -1009,14 +1009,14 @@ void* create_user_kern_stack(uint32* ptr_user_page_directory)
 	//remember to leave its bottom page as a GUARD PAGE (i.e. not mapped)
 	//return a pointer to the start of the allocated space (including the GUARD PAGE)
 
-    void *kstack = kmalloc(KERNEL_STACK_SIZE);
-    if (kstack == NULL) {
+    void *newStk_john = kmalloc(KERNEL_STACK_SIZE);
+    if (newStk_john == NULL) {
         panic("create_user_kern_stack: NOT ENOUGH KERNEL HEAP SPACE");
     }
 
-    pt_set_page_permissions(ptr_user_page_directory, (uint32)kstack, 0, PERM_PRESENT);
+    pt_set_page_permissions(ptr_user_page_directory, (uint32)newStk_john, 0, PERM_PRESENT);
 
-    return kstack;
+    return newStk_john;
 #endif
 }
 
@@ -1045,16 +1045,16 @@ void delete_user_kern_stack(struct Env* e)
 	//(can't call it in env_free() since the stack is already in use during the function)
 }
 
-void free_dead_kern_stack(struct Env *e) {
+void dropOldStack_hazemB(struct Env *oldEnv_hazemB) {
 #if USE_KHEAP
-    int slot = e - envs;
-    char *stack = dead_kstack[slot];
-    if (stack == NULL)
+    int oldSlot_hazemB = oldEnv_hazemB - envs;
+    char *oldStk_hazemB = gs_oldStacks_hazemB[oldSlot_hazemB];
+    if (oldStk_hazemB == NULL)
         return;
-    dead_kstack[slot] = NULL;
+    gs_oldStacks_hazemB[oldSlot_hazemB] = NULL;
 
-    pt_set_page_permissions(ptr_page_directory, (uint32)stack, PERM_PRESENT, 0);
-    kfree(stack);
+    pt_set_page_permissions(ptr_page_directory, (uint32)oldStk_hazemB, PERM_PRESENT, 0);
+    kfree(oldStk_hazemB);
 #endif
 }
 

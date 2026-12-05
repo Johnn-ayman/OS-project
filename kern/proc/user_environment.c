@@ -468,24 +468,22 @@ void env_start(void)
 #if USE_KHEAP
 static char *dead_kstack[NENV];
 
-static uint32 env_find_share_mapping(struct Env *e, struct Share *share)
-{
-	uint32 frameAddr = to_physical_address(share->framesStorage[0]);
-	for (uint32 tva = USER_HEAP_START; tva < USER_HEAP_MAX; tva += PTSIZE)
-	{
-		uint32 pde = e->env_page_directory[PDX(tva)];
-		if ((pde & PERM_PRESENT) == 0)
-			continue;
-		uint32 *ptr_table = (uint32 *)kheap_virtual_address(EXTRACT_ADDRESS(pde));
-		if (ptr_table == NULL)
-			continue;
-		for (uint32 i = 0; i < NPTENTRIES; i++)
-		{
-			if ((ptr_table[i] & PERM_PRESENT) && EXTRACT_ADDRESS(ptr_table[i]) == frameAddr)
-				return tva + i * PAGE_SIZE;
-		}
-	}
-	return 0;
+static uint32 env_find_share_mapping(struct Env * e, struct Share * share) {
+  uint32 frameAddr = to_physical_address(share->framesStorage[ 0 ]);
+  for (uint32 tva = USER_HEAP_START; tva < USER_HEAP_MAX; tva += PTSIZE) {
+    uint32 pde = e->env_page_directory[ PDX(tva) ];
+    if ((pde & PERM_PRESENT) == 0)
+      continue;
+    uint32 * ptr_table = (uint32 *)kheap_virtual_address(EXTRACT_ADDRESS(pde));
+    if (ptr_table == NULL)
+      continue;
+    for (uint32 i = 0; i < NPTENTRIES; i++) {
+      if ((ptr_table[ i ] & PERM_PRESENT) && EXTRACT_ADDRESS(ptr_table[ i ]) == frameAddr)
+        return tva + i * PAGE_SIZE;
+    }
+  }
+
+  return 0;
 }
 #endif
 
@@ -507,79 +505,65 @@ void env_free(struct Env *e)
 		//panic("env_free() is not implemented yet...!!");
 
 #if USE_KHEAP
-		bool isCurrent = (e == get_cpu_proc());
+    bool isCurrent = (e == get_cpu_proc());
+    ipc_delete_env_mailbox(e);
 
-		ipc_delete_env_mailbox(e);
+    if (isCurrent)
+      switchkvm();
+    struct WorkingSetElement * wse = NULL;
+    while ((wse = LIST_FIRST(&(e->page_WS_active_list))) != NULL) {
+      unmap_frame(e->env_page_directory, wse->virtual_address);
+      LIST_REMOVE(&(e->page_WS_active_list), wse);
+      kfree(wse);
+    }
+    while ((wse = LIST_FIRST(&(e->page_WS_second_list))) != NULL) {
+      unmap_frame(e->env_page_directory, wse->virtual_address);
+      LIST_REMOVE(&(e->page_WS_second_list), wse);
+      kfree(wse);
+    }
+    e->page_last_WS_element = NULL;
 
-		if (isCurrent)
-			switchkvm();
+    int isFound = 1;
+    while (isFound) {
+      isFound = 0;
+      uint32 shareVA = 0;
+      int32 shareID = 0;
+      acquire_kspinlock(&AllShares.shareslock);
+      {
+        struct Share * share = NULL;
+        LIST_FOREACH(share, &(AllShares.shares_list), Share) {
+          shareVA = env_find_share_mapping(e, share);
+          if (shareVA != 0) {
+            shareID = share->ID;
+            isFound = 1;
+            break;
+          }
+        }
+      }
+      release_kspinlock(&AllShares.shareslock);
+      if (isFound && delete_shared_object(e, shareID, (void *)shareVA) < 0)
+        break;
+    }
+    ipc_delete_env_public_mailboxes(e);
 
-		struct WorkingSetElement *wse = NULL;
-		while ((wse = LIST_FIRST(&(e->page_WS_active_list))) != NULL)
-		{
-			unmap_frame(e->env_page_directory, wse->virtual_address);
-			LIST_REMOVE(&(e->page_WS_active_list), wse);
-			kfree(wse);
-		}
-		while ((wse = LIST_FIRST(&(e->page_WS_second_list))) != NULL)
-		{
-			unmap_frame(e->env_page_directory, wse->virtual_address);
-			LIST_REMOVE(&(e->page_WS_second_list), wse);
-			kfree(wse);
-		}
-		e->page_last_WS_element = NULL;
+    for (uint32 pdeno = 0; pdeno < PDX(USER_TOP); pdeno++) {
+      uint32 pde = e->env_page_directory[ pdeno ];
+      if ((pde & PERM_PRESENT) == PERM_PRESENT) {
+        kfree((void *)kheap_virtual_address(EXTRACT_ADDRESS(pde)));
+      }
+      e->env_page_directory[ pdeno ] = 0;
+    }
+    kfree(e->env_page_directory);
+    e->env_page_directory = NULL;
 
-		int isFound = 1;
-		while (isFound)
-		{
-			isFound = 0;
-			uint32 shareVA = 0;
-			int32 shareID = 0;
-			acquire_kspinlock(&AllShares.shareslock);
-			{
-				struct Share *share = NULL;
-				LIST_FOREACH(share, &(AllShares.shares_list), Share)
-				{
-					shareVA = env_find_share_mapping(e, share);
-					if (shareVA != 0)
-					{
-						shareID = share->ID;
-						isFound = 1;
-						break;
-					}
-				}
-			}
-			release_kspinlock(&AllShares.shareslock);
-			if (isFound && delete_shared_object(e, shareID, (void *)shareVA) < 0)
-				break;
-		}
-
-		ipc_delete_env_public_mailboxes(e);
-
-		for (uint32 pdeno = 0; pdeno < PDX(USER_TOP); pdeno++)
-		{
-			uint32 pde = e->env_page_directory[pdeno];
-			if ((pde & PERM_PRESENT) == PERM_PRESENT)
-			{
-				kfree((void *)kheap_virtual_address(EXTRACT_ADDRESS(pde)));
-			}
-			e->env_page_directory[pdeno] = 0;
-		}
-
-		kfree(e->env_page_directory);
-		e->env_page_directory = NULL;
-
-		if (!isCurrent)
-		{
-			delete_user_kern_stack(e);
-		}
-		else
-		{
-			int slot = e - envs;
-			if (dead_kstack[slot] != NULL)
-				panic("env_free: the kernel stack of env slot %d is already waiting to be freed", slot);
-			dead_kstack[slot] = e->kstack;
-		}
+    if (!isCurrent) {
+      delete_user_kern_stack(e);
+    } else {
+      int slot = e - envs;
+      if (dead_kstack[ slot ] != NULL)
+        panic("env_free: the kernel stack of env slot %d is already waiting to be freed", slot);
+      dead_kstack[ slot ] = e->kstack;
+    }
 #endif
 	}
 
@@ -1025,15 +1009,14 @@ void* create_user_kern_stack(uint32* ptr_user_page_directory)
 	//remember to leave its bottom page as a GUARD PAGE (i.e. not mapped)
 	//return a pointer to the start of the allocated space (including the GUARD PAGE)
 
-	void *kstack = kmalloc(KERNEL_STACK_SIZE);
-	if (kstack == NULL)
-	{
-		panic("create_user_kern_stack: NOT ENOUGH KERNEL HEAP SPACE");
-	}
+    void *kstack = kmalloc(KERNEL_STACK_SIZE);
+    if (kstack == NULL) {
+        panic("create_user_kern_stack: NOT ENOUGH KERNEL HEAP SPACE");
+    }
 
-	pt_set_page_permissions(ptr_user_page_directory, (uint32)kstack, 0, PERM_PRESENT);
+    pt_set_page_permissions(ptr_user_page_directory, (uint32)kstack, 0, PERM_PRESENT);
 
-	return kstack;
+    return kstack;
 #endif
 }
 
@@ -1048,12 +1031,12 @@ void delete_user_kern_stack(struct Env* e)
 	//panic("delete_user_kern_stack() is not implemented yet...!!");
 
 #if USE_KHEAP
-	if (e->kstack == NULL)
-		return;
+    if (e->kstack == NULL)
+        return;
 
-	pt_set_page_permissions(ptr_page_directory, (uint32)e->kstack, PERM_PRESENT, 0);
-	kfree(e->kstack);
-	e->kstack = NULL;
+    pt_set_page_permissions(ptr_page_directory, (uint32)e->kstack, PERM_PRESENT, 0);
+    kfree(e->kstack);
+    e->kstack = NULL;
 #endif
 
 	//Delete the allocated space for the user kernel stack of this process "e"
@@ -1062,17 +1045,16 @@ void delete_user_kern_stack(struct Env* e)
 	//(can't call it in env_free() since the stack is already in use during the function)
 }
 
-void free_dead_kern_stack(struct Env* e)
-{
+void free_dead_kern_stack(struct Env *e) {
 #if USE_KHEAP
-	int slot = e - envs;
-	char *stack = dead_kstack[slot];
-	if (stack == NULL)
-		return;
-	dead_kstack[slot] = NULL;
+    int slot = e - envs;
+    char *stack = dead_kstack[slot];
+    if (stack == NULL)
+        return;
+    dead_kstack[slot] = NULL;
 
-	pt_set_page_permissions(ptr_page_directory, (uint32)stack, PERM_PRESENT, 0);
-	kfree(stack);
+    pt_set_page_permissions(ptr_page_directory, (uint32)stack, PERM_PRESENT, 0);
+    kfree(stack);
 #endif
 }
 

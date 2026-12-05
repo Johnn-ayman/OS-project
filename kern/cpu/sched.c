@@ -52,7 +52,7 @@ void sched_init()
 // [2] Main FOS Scheduler:
 //=========================
 extern uint32 lapicr(int index);
-extern void free_dead_kern_stack(struct Env* e);
+extern void free_dead_kern_stack(struct Env *e);
 
 void
 fos_scheduler(void)
@@ -121,7 +121,7 @@ fos_scheduler(void)
 					switchkvm();
 					struct Env* __e__ = c->proc;
 					set_cpu_proc(NULL);
-					free_dead_kern_stack(__e__);
+                    free_dead_kern_stack(__e__);
 				}
 			}
 		} while(next_env);
@@ -228,14 +228,14 @@ uint32 mlfq_starv_thresh;
 
 static uint64 mlfq_wait_stamp[NENV];
 
-static inline uint32 mlfq_env_index(struct Env *e)
+static inline uint32 mlfq_env_index( struct Env* e )
 {
-	return (uint32)(e - envs);
+    return (uint32)(e - envs);
 }
 
-static inline uint8 mlfq_timer_quantum(uint32 level)
+static inline uint8 mlfq_timer_quantum( uint32 level )
 {
-	return (quantums[level] != 0) ? quantums[level] : INIT_QUANTUM_IN_MS;
+    return (quantums[level] != 0) ? quantums[level] : INIT_QUANTUM_IN_MS;
 }
 
 //===============================
@@ -255,38 +255,36 @@ void sched_init_MLFQ(uint8 numOfLevels, uint8 *quantumOfEachLevel, uint32 starvT
 		//Comment the following line
 		//panic("sched_init_MLFQ() is not implemented yet...!!");
 
-		uint8 invalidParams = (numOfLevels == 0);
-		for (int i = 0; i < (int)numOfLevels - 1; ++i)
-		{
-			if (quantumOfEachLevel[i] == 0)
-				invalidParams = 1;
-		}
-		uint8 numOfQueues = invalidParams ? 1 : numOfLevels;
+        uint8 invalidParams = (numOfLevels == 0);
+        for( int i = 0; i < (int)numOfLevels - 1; ++i )
+        {
+            if( quantumOfEachLevel[i] == 0 )
+                invalidParams = 1;
+        }
+        uint8 numOfQueues = invalidParams ? 1 : numOfLevels;
 
-		struct Env_Queue *newQueues = kmalloc(numOfQueues * sizeof(struct Env_Queue));
-		uint8 *newQuantums = kmalloc(numOfQueues * sizeof(uint8));
-		if (newQueues == NULL || newQuantums == NULL)
-			panic("sched_init_MLFQ: not enough kernel heap space to create the ready queues");
-		for (int i = 0; i < numOfQueues; ++i)
-		{
-			init_queue(&(newQueues[i]));
-			newQuantums[i] = invalidParams ? INIT_QUANTUM_IN_MS : quantumOfEachLevel[i];
-		}
+        struct Env_Queue* newQueues = kmalloc( numOfQueues * sizeof( struct Env_Queue ) );
+        uint8* newQuantums = kmalloc( numOfQueues * sizeof( uint8 ) );
+        if( newQueues == NULL || newQuantums == NULL )
+            panic( "sched_init_MLFQ: not enough kernel heap space to create the ready queues" );
+        for( int i = 0; i < numOfQueues; ++i )
+        {
+            init_queue( &(newQueues[i]) );
+            newQuantums[i] = invalidParams ? INIT_QUANTUM_IN_MS : quantumOfEachLevel[i];
+        }
+        acquire_kspinlock( &ProcessQueues.qlock );
+        {
+            ProcessQueues.env_ready_queues = newQueues;
+            quantums = newQuantums;
+            num_of_ready_queues = numOfQueues;
 
-		acquire_kspinlock(&ProcessQueues.qlock);
-		{
-			ProcessQueues.env_ready_queues = newQueues;
-			quantums = newQuantums;
-			num_of_ready_queues = numOfQueues;
+            memset( mlfq_wait_stamp, 0, sizeof( mlfq_wait_stamp ) );
+        }
+        release_kspinlock( &ProcessQueues.qlock );
+        sched_set_starv_thresh( starvThresh );
 
-			memset(mlfq_wait_stamp, 0, sizeof(mlfq_wait_stamp));
-		}
-		release_kspinlock(&ProcessQueues.qlock);
-
-		sched_set_starv_thresh(starvThresh);
-
-		if (invalidParams)
-			panic("sched_init_MLFQ: invalid parameters: the number of levels must be > 0 and only the LAST level can have a zero quantum");
+        if( invalidParams )
+            panic( "sched_init_MLFQ: invalid parameters: the number of levels must be > 0 and only the LAST level can have a zero quantum" );
 	}
 
 	//=========================================
@@ -375,43 +373,41 @@ struct Env* fos_scheduler_MLFQ()
 	//Comment the following line
 	//panic("fos_scheduler_MLFQ() is not implemented yet...!!");
 
-	struct Env *next_env = NULL;
-	struct Env *cur_env = get_cpu_proc();
-	uint32 lastLevel = num_of_ready_queues - 1;
+    struct Env* next_env = NULL;
+    struct Env* cur_env = get_cpu_proc();
+    uint32 lastLevel = num_of_ready_queues - 1;
 
-	if (cur_env != NULL && cur_env->env_status == ENV_READY)
-	{
-		uint32 curLevel = (cur_env->priority > lastLevel) ? lastLevel : cur_env->priority;
+    if( cur_env != NULL && cur_env->env_status == ENV_READY )
+    {
+        uint32 curLevel = (cur_env->priority > lastLevel) ? lastLevel : cur_env->priority;
 
-		if (curLevel == lastLevel && quantums[lastLevel] == 0)
-		{
-			mlfq_wait_stamp[mlfq_env_index(cur_env)] = 0;
-			cpuclk_set_counter(mlfq_timer_quantum(lastLevel));
-			return cur_env;
-		}
+        if( curLevel == lastLevel && quantums[lastLevel] == 0 )
+        {
+            mlfq_wait_stamp[mlfq_env_index( cur_env )] = 0;
+            cpuclk_set_counter( mlfq_timer_quantum( lastLevel ) );
+            return cur_env;
+        }
+        cur_env->priority = (curLevel < lastLevel) ? curLevel + 1 : lastLevel;
+        sched_insert_ready( cur_env );
+    }
+    uint32 nextLevel = 0;
+    for( ; nextLevel < num_of_ready_queues; ++nextLevel )
+    {
+        next_env = dequeue( &(ProcessQueues.env_ready_queues[nextLevel]) );
+        if( next_env != NULL )
+            break;
+    }
 
-		cur_env->priority = (curLevel < lastLevel) ? curLevel + 1 : lastLevel;
-		sched_insert_ready(cur_env);
-	}
-
-	uint32 nextLevel = 0;
-	for (; nextLevel < num_of_ready_queues; ++nextLevel)
-	{
-		next_env = dequeue(&(ProcessQueues.env_ready_queues[nextLevel]));
-		if (next_env != NULL)
-			break;
-	}
-
-	if (next_env != NULL)
-	{
-		mlfq_wait_stamp[mlfq_env_index(next_env)] = 0;
-		cpuclk_set_counter(mlfq_timer_quantum(nextLevel));
-	}
-	else
-	{
-		cpuclk_set_counter(mlfq_timer_quantum(0));
-	}
-	return next_env;
+    if( next_env != NULL )
+    {
+        mlfq_wait_stamp[mlfq_env_index( next_env )] = 0;
+        cpuclk_set_counter( mlfq_timer_quantum( nextLevel ) );
+    }
+    else
+    {
+        cpuclk_set_counter( mlfq_timer_quantum( 0 ) );
+    }
+    return next_env;
 }
 
 //=========================
@@ -451,30 +447,30 @@ void clock_interrupt_handler(struct Trapframe* tf)
 		//Comment the following line
 		//panic("clock_interrupt_handler() is not implemented yet...!!");
 
-		acquire_kspinlock(&ProcessQueues.qlock);
-		{
-			uint64 now = read_tsc();
-			for (int level = 1; level < num_of_ready_queues; ++level)
-			{
-				struct Env *e = NULL;
-				LIST_FOREACH(e, &(ProcessQueues.env_ready_queues[level]), Env)
-				{
-					uint32 idx = mlfq_env_index(e);
-					if (mlfq_wait_stamp[idx] == 0)
-					{
-						mlfq_wait_stamp[idx] = now;
-					}
-					else if ((int64)(now - mlfq_wait_stamp[idx]) > (int64)mlfq_starv_thresh)
-					{
-						remove_from_queue(&(ProcessQueues.env_ready_queues[level]), e);
-						e->priority = level - 1;
-						sched_insert_ready(e);
-						mlfq_wait_stamp[idx] = now;
-					}
-				}
-			}
-		}
-		release_kspinlock(&ProcessQueues.qlock);
+        acquire_kspinlock( &ProcessQueues.qlock );
+        {
+            uint64 now = read_tsc();
+            for( int level = 1; level < num_of_ready_queues; ++level )
+            {
+                struct Env* e = NULL;
+                LIST_FOREACH( e, &(ProcessQueues.env_ready_queues[level]), Env )
+                {
+                    uint32 idx = mlfq_env_index( e );
+                    if( mlfq_wait_stamp[idx] == 0 )
+                    {
+                        mlfq_wait_stamp[idx] = now;
+                    }
+                    else if( (int64)(now - mlfq_wait_stamp[idx]) > (int64)mlfq_starv_thresh )
+                    {
+                        remove_from_queue( &(ProcessQueues.env_ready_queues[level]), e );
+                        e->priority = level - 1;
+                        sched_insert_ready( e );
+                        mlfq_wait_stamp[idx] = now;
+                    }
+                }
+            }
+        }
+        release_kspinlock( &ProcessQueues.qlock );
 	}
 
 	/********DON'T CHANGE THESE LINES***********/

@@ -43,7 +43,7 @@ void sleep(struct Channel *chan, struct kspinlock* lk)
 	//Comment the following line
 	//panic("sleep() is not implemented yet...!!");
 
-	struct Env *p = get_cpu_proc();
+	struct Env* p = get_cpu_proc();
 
 	acquire_kspinlock(&ProcessQueues.qlock);
 	release_kspinlock(lk);
@@ -71,19 +71,17 @@ void wakeup_one(struct Channel *chan)
 	//panic("wakeup_one() is not implemented yet...!!");
 
 	bool lock_already_held = holding_kspinlock(&ProcessQueues.qlock);
-	if (!lock_already_held)
-	{
+
+	if (!lock_already_held) {
 		acquire_kspinlock(&ProcessQueues.qlock);
 	}
 	{
-		struct Env *p = dequeue(&(chan->queue));
-		if (p != NULL)
-		{
+		struct Env* p = dequeue(&(chan->queue));
+		if (p != NULL) {
 			sched_insert_ready(p);
 		}
 	}
-	if (!lock_already_held)
-	{
+	if (!lock_already_held) {
 		release_kspinlock(&ProcessQueues.qlock);
 	}
 }
@@ -103,19 +101,17 @@ void wakeup_all(struct Channel *chan)
 	//panic("wakeup_all() is not implemented yet...!!");
 
 	bool lock_already_held = holding_kspinlock(&ProcessQueues.qlock);
-	if (!lock_already_held)
-	{
+
+	if (!lock_already_held) {
 		acquire_kspinlock(&ProcessQueues.qlock);
 	}
 	{
-		struct Env *p;
-		while ((p = dequeue(&(chan->queue))) != NULL)
-		{
+		struct Env* p;
+		while ((p = dequeue(&(chan->queue))) != NULL) {
 			sched_insert_ready(p);
 		}
 	}
-	if (!lock_already_held)
-	{
+	if (!lock_already_held) {
 		release_kspinlock(&ProcessQueues.qlock);
 	}
 }

@@ -46,6 +46,7 @@ int ipc_send(uint32 destMailboxHandle, struct Message *msg)
 	int ret = sys_ipc_send(destMailboxHandle, msg);
 	if (ret < 0)
 		panic("ipc_send: sys_ipc_send failed with error %d", ret);
+
 	return ret;
 }
 int ipc_receive(uint32 srcMailboxHandle, struct Message *msg)
@@ -65,6 +66,7 @@ int ipc_receive(uint32 srcMailboxHandle, struct Message *msg)
 	int ret = sys_ipc_receive(srcMailboxHandle, msg);
 	if (ret < 0)
 		panic("ipc_receive: sys_ipc_receive failed with error %d", ret);
+
 	return ret;
 }
 int ipc_broadcast(uint32 destMailboxHandle, struct Message *msg)
@@ -74,17 +76,17 @@ int ipc_broadcast(uint32 destMailboxHandle, struct Message *msg)
 	//Comment the following line
 	//panic("ipc_broadcast() is not implemented yet...!!");
 
-	if (msg == NULL)
-		return E_MB_OPER_FAILED;
-	if (msg->type == MSG_DATA && msg->length > MSG_MAX_SIZE)
-		return E_MB_OPER_FAILED;
-	if (msg->senderID != myEnv->env_id || msg->receiverID != UINT_MAX)
-		return E_MB_OPER_FAILED;
+    if( msg == NULL )
+        return E_MB_OPER_FAILED;
+    if( msg->type == MSG_DATA && msg->length > MSG_MAX_SIZE )
+        return E_MB_OPER_FAILED;
+    if( msg->senderID != myEnv->env_id || msg->receiverID != UINT_MAX )
+        return E_MB_OPER_FAILED;
 
-	int ret = sys_ipc_broadcast(destMailboxHandle, msg);
-	if (ret < 0)
-		panic("ipc_broadcast: sys_ipc_broadcast failed with error %d", ret);
-	return ret;
+    int ret = sys_ipc_broadcast( destMailboxHandle, msg );
+    if( ret < 0 )
+        panic( "ipc_broadcast: sys_ipc_broadcast failed with error %d", ret );
+    return ret;
 }
 
 /******************************************************************************/

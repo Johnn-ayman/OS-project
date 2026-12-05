@@ -51,8 +51,7 @@ void acquire_sleeplock(struct sleeplock *lk)
 	//panic("acquire_sleeplock() is not implemented yet...!!");
 
 	acquire_kspinlock(&(lk->lk));
-	while (lk->locked)
-	{
+	while (lk->locked) {
 		sleep(&(lk->chan), &(lk->lk));
 	}
 	lk->locked = 1;

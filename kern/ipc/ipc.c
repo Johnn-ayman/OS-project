@@ -14,305 +14,328 @@
 #include <kern/mem/kheap.h>
 #include <kern/mem/memory_manager.h>
 
-#if defined(__GNUC__)&&(__GNUC__>=9)
+#if defined(__GNUC__) && (__GNUC__ >= 9)
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
 #endif
 
-static struct Mailbox gs_prvBoxes_hany[NENV];
-static uint8 gs_prvAlive_hany[NENV];
-static uint32 gs_prvGen_hany[NENV];
+static struct Mailbox prvKicBoxes[NENV];
+static uint8 prvKicAlive[NENV];
+static uint32 prvKicGen[NENV];
 
 static inline int
-prvSlot_hany(struct Env* slotOwner_hany) {
-	int slotNo_hany = slotOwner_hany - envs;
+prvKicSlot(struct Env *slotKicOwner)
+{
+  int slotKicNo = slotKicOwner - envs;
 
-	if (slotNo_hany < 0 || slotNo_hany >= NENV) return -1;
+  if (slotKicNo < 0 || slotKicNo >= NENV)
+    return -1;
 
-	return slotNo_hany;
+  return slotKicNo;
 }
 
 static inline int
-msgPtrOk_hany(struct Message* chkMsg_hany) {
-	uint32 msgAddr_hany = (uint32)chkMsg_hany;
+msgKicPtrOk(struct Message *chkKicMsg)
+{
+  uint32 msgKicAddr = (uint32)chkKicMsg;
 
-	return (chkMsg_hany != NULL && msgAddr_hany < USER_TOP && (USER_TOP - msgAddr_hany) >= sizeof(struct Message));
+  return (chkKicMsg != NULL && msgKicAddr < USER_TOP && (USER_TOP - msgKicAddr) >= sizeof(struct Message));
 }
 
 static void
-tellSndGone_hany(struct Env* goneEnv_hany, struct Env* toldEnv_hany) {
-	if (toldEnv_hany == goneEnv_hany) return;
-	int toldSlot_hany = prvSlot_hany(toldEnv_hany);
-	struct Mailbox* toldBox_hany = toldEnv_hany->myMailBox;
-	if (toldSlot_hany < 0 || toldBox_hany == NULL) return;
+tellKicSndGone(struct Env *goneKicEnv, struct Env *toldKicEnv)
+{
+  if (toldKicEnv == goneKicEnv)
+    return;
+  int toldKicSlot = prvKicSlot(toldKicEnv);
+  struct Mailbox *toldKicBox = toldKicEnv->myMailBox;
+  if (toldKicSlot < 0 || toldKicBox == NULL)
+    return;
 
-	struct Message* goneNote_hany = kmalloc(sizeof(struct Message));
-	if (goneNote_hany == NULL) return;
-	memset(goneNote_hany, 0, sizeof(struct Message));
-	goneNote_hany->senderID = goneEnv_hany->env_id;
-	goneNote_hany->receiverID = toldEnv_hany->env_id;
-	goneNote_hany->type = MSG_SEND_INV_MB;
-	goneNote_hany->length = 0;
+  struct Message *goneKicNote = kmalloc(sizeof(struct Message));
+  if (goneKicNote == NULL)
+    return;
+  memset(goneKicNote, 0, sizeof(struct Message));
+  goneKicNote->senderID = goneKicEnv->env_id;
+  goneKicNote->receiverID = toldKicEnv->env_id;
+  goneKicNote->type = MSG_SEND_INV_MB;
+  goneKicNote->length = 0;
 
-	acquire_kspinlock(&(toldBox_hany->lk));
-	if (gs_prvAlive_hany[toldSlot_hany] && toldEnv_hany->myMailBox == toldBox_hany && toldBox_hany->msgsCnt < toldBox_hany->msgsMaxCnt) {
-		LIST_INSERT_TAIL(&(toldBox_hany->messages), goneNote_hany);
-		toldBox_hany->msgsCnt++;
-		wakeup_one(&(toldBox_hany->blockedReceivers));
-		goneNote_hany = NULL;
-	}
-	release_kspinlock(&(toldBox_hany->lk));
+  acquire_kspinlock(&(toldKicBox->lk));
+  if (prvKicAlive[toldKicSlot] && toldKicEnv->myMailBox == toldKicBox && toldKicBox->msgsCnt < toldKicBox->msgsMaxCnt)
+  {
+    LIST_INSERT_TAIL(&(toldKicBox->messages), goneKicNote);
+    toldKicBox->msgsCnt++;
+    wakeup_one(&(toldKicBox->blockedReceivers));
+    goneKicNote = NULL;
+  }
+  release_kspinlock(&(toldKicBox->lk));
 
-	if (goneNote_hany != NULL) kfree(goneNote_hany);
+  if (goneKicNote != NULL)
+    kfree(goneKicNote);
 }
 
-static struct Mailbox gs_pubBoxes_ahmed[MB_MAX_LIST_SIZE];
-static uint8 gs_pubAlive_ahmed[MB_MAX_LIST_SIZE];
-static uint32 gs_pubGen_ahmed[MB_MAX_LIST_SIZE];
-static struct kspinlock gs_boxListLk_ahmed;
+static struct Mailbox pubKicBoxes[MB_MAX_LIST_SIZE];
+static uint8 pubKicAlive[MB_MAX_LIST_SIZE];
+static uint32 pubKicGen[MB_MAX_LIST_SIZE];
+static struct kspinlock boxKicListLk;
 
 static inline int
-pubIdx_ahmed( struct Mailbox* idxBox_ahmed )
+pubKicIdx(struct Mailbox *idxKicBox)
 {
-    if( idxBox_ahmed < &(gs_pubBoxes_ahmed[0]) || idxBox_ahmed >= &(gs_pubBoxes_ahmed[MB_MAX_LIST_SIZE]) )
-        return -1;
-    return idxBox_ahmed - gs_pubBoxes_ahmed;
+  if (idxKicBox < &(pubKicBoxes[0]) || idxKicBox >= &(pubKicBoxes[MB_MAX_LIST_SIZE]))
+    return -1;
+  return idxKicBox - pubKicBoxes;
 }
 
 static inline int
-qGrab_ahmed( void )
+qKicGrab(void)
 {
-    int grabHad_ahmed = holding_kspinlock( &ProcessQueues.qlock );
+  int grabKicHad = holding_kspinlock(&ProcessQueues.qlock);
 
-    if( !grabHad_ahmed ) acquire_kspinlock( &ProcessQueues.qlock );
-    return grabHad_ahmed;
+  if (!grabKicHad)
+    acquire_kspinlock(&ProcessQueues.qlock);
+  return grabKicHad;
 }
 static inline void
-qDrop_ahmed( int dropHad_ahmed )
+qKicDrop(int dropKicHad)
 {
-    if( !dropHad_ahmed ) release_kspinlock( &ProcessQueues.qlock );
+  if (!dropKicHad)
+    release_kspinlock(&ProcessQueues.qlock);
 }
 
-static struct MailboxHandle*
-hndlByVal_ahmed( struct Env* valEnv_ahmed, uint32 valNum_ahmed )
+static struct MailboxHandle *
+hndlKicByVal(struct Env *valKicEnv, uint32 valKicNum)
 {
-    uint32 valAddr_ahmed = valNum_ahmed | 0x80000000;
-    struct MailboxHandle* valHndlIt_ahmed = NULL;
+  uint32 valKicAddr = valKicNum | 0x80000000;
+  struct MailboxHandle *valKicHndlIt = NULL;
 
-    LIST_FOREACH( valHndlIt_ahmed, &(valEnv_ahmed->mailboxHandles.mailbox_handles_list), MailboxHandle )
-    {
-        if( (uint32)valHndlIt_ahmed == valAddr_ahmed )
-            return valHndlIt_ahmed;
-    }
-    return NULL;
+  LIST_FOREACH(valKicHndlIt, &(valKicEnv->mailboxHandles.mailbox_handles_list), MailboxHandle)
+  {
+    if ((uint32)valKicHndlIt == valKicAddr)
+      return valKicHndlIt;
+  }
+  return NULL;
 }
 
-static struct MailboxHandle*
-hndlByBox_ahmed( struct Env* boxEnv_ahmed, struct Mailbox* boxSought_ahmed, int boxRole_ahmed )
+static struct MailboxHandle *
+hndlKicByBox(struct Env *boxKicEnv, struct Mailbox *boxKicSought, int boxKicRole)
 {
-    struct MailboxHandle* boxHndlIt_ahmed = NULL;
+  struct MailboxHandle *boxKicHndlIt = NULL;
 
-    LIST_FOREACH( boxHndlIt_ahmed, &(boxEnv_ahmed->mailboxHandles.mailbox_handles_list), MailboxHandle )
-    {
-        if( boxHndlIt_ahmed->mailboxVA == (uint32)boxSought_ahmed && (boxRole_ahmed == 0 || boxHndlIt_ahmed->connectionType == boxRole_ahmed) )
-            return boxHndlIt_ahmed;
-    }
-    return NULL;
-}
-
-static int
-pubMayUse_ahmed( struct Mailbox* useBox_ahmed, int useIdx_ahmed, struct Env* useEnv_ahmed, uint8 useRole_ahmed )
-{
-    if( !gs_pubAlive_ahmed[useIdx_ahmed] )
-        return E_MB_NOT_EXIST;
-    if( useBox_ahmed->ownerID == useEnv_ahmed->env_id )
-        return 0;
-    uint32* useList_ahmed = (useRole_ahmed == MB_SENDER) ? useBox_ahmed->senders : useBox_ahmed->receivers;
-    int useCap_ahmed = (useRole_ahmed == MB_SENDER) ? MB_MAX_SENDERS : MB_MAX_RECEIVERS;
-    for( int useIt_ahmed = 0; useIt_ahmed < useCap_ahmed; useIt_ahmed++ )
-    {
-        if( useList_ahmed[useIt_ahmed] == useEnv_ahmed->env_id )
-            return 0;
-    }
-    return E_MB_INV_REQUEST;
+  LIST_FOREACH(boxKicHndlIt, &(boxKicEnv->mailboxHandles.mailbox_handles_list), MailboxHandle)
+  {
+    if (boxKicHndlIt->mailboxVA == (uint32)boxKicSought && (boxKicRole == 0 || boxKicHndlIt->connectionType == boxKicRole))
+      return boxKicHndlIt;
+  }
+  return NULL;
 }
 
 static int
-takeBoxName_ahmed( const char* rawName_ahmed, char* cleanName_ahmed )
+pubKicMayUse(struct Mailbox *useKicBox, int useKicIdx, struct Env *useKicEnv, uint8 useKicRole)
 {
-    uint32 rawAddr_ahmed = (uint32)rawName_ahmed;
-
-    if( rawName_ahmed == NULL || CHECK_IF_KERNEL_ADDRESS( rawAddr_ahmed ) )
-        return -1;
-    uint32 rawRoom_ahmed = USER_TOP - rawAddr_ahmed;
-    uint32 rawCap_ahmed = (rawRoom_ahmed < NAMELEN) ? rawRoom_ahmed : NAMELEN;
-    uint32 rawLen_ahmed = strnlen( rawName_ahmed, rawCap_ahmed );
-    if( rawLen_ahmed == rawCap_ahmed )
-        return -1;
-    strncpy( cleanName_ahmed, rawName_ahmed, rawLen_ahmed );
-    cleanName_ahmed[rawLen_ahmed] = '\0';
+  if (!pubKicAlive[useKicIdx])
+    return E_MB_NOT_EXIST;
+  if (useKicBox->ownerID == useKicEnv->env_id)
     return 0;
+  uint32 *useKicList = (useKicRole == MB_SENDER) ? useKicBox->senders : useKicBox->receivers;
+  int useKicCap = (useKicRole == MB_SENDER) ? MB_MAX_SENDERS : MB_MAX_RECEIVERS;
+  for (int useKicIt = 0; useKicIt < useKicCap; useKicIt++)
+  {
+    if (useKicList[useKicIt] == useKicEnv->env_id)
+      return 0;
+  }
+  return E_MB_INV_REQUEST;
+}
+
+static int
+takeKicBoxName(const char *rawKicName, char *cleanKicName)
+{
+  uint32 rawKicAddr = (uint32)rawKicName;
+
+  if (rawKicName == NULL || CHECK_IF_KERNEL_ADDRESS(rawKicAddr))
+    return -1;
+  uint32 rawKicRoom = USER_TOP - rawKicAddr;
+  uint32 rawKicCap = (rawKicRoom < NAMELEN) ? rawKicRoom : NAMELEN;
+  uint32 rawKicLen = strnlen(rawKicName, rawKicCap);
+  if (rawKicLen == rawKicCap)
+    return -1;
+  strncpy(cleanKicName, rawKicName, rawKicLen);
+  cleanKicName[rawKicLen] = '\0';
+  return 0;
 }
 
 static void
-tellPubGone_ahmed( uint32 fromId_ahmed, struct Env* hearEnv_ahmed, uint8 noteKind_ahmed )
+tellKicPubGone(uint32 fromKicId, struct Env *hearKicEnv, uint8 noteKicKind)
 {
-    int hearSlot_ahmed = prvSlot_hany( hearEnv_ahmed );
-    struct Mailbox* hearBox_ahmed = hearEnv_ahmed->myMailBox;
+  int hearKicSlot = prvKicSlot(hearKicEnv);
+  struct Mailbox *hearKicBox = hearKicEnv->myMailBox;
 
-    if( hearSlot_ahmed < 0 || hearBox_ahmed == NULL ) return;
+  if (hearKicSlot < 0 || hearKicBox == NULL)
+    return;
 
-    struct Message* pubNote_ahmed = kmalloc( sizeof( struct Message ) );
-    if( pubNote_ahmed == NULL ) return;
-    memset( pubNote_ahmed, 0, sizeof( struct Message ) );
-    pubNote_ahmed->senderID = fromId_ahmed;
-    pubNote_ahmed->receiverID = hearEnv_ahmed->env_id;
-    pubNote_ahmed->type = noteKind_ahmed;
-    pubNote_ahmed->length = 0;
+  struct Message *pubKicNote = kmalloc(sizeof(struct Message));
+  if (pubKicNote == NULL)
+    return;
+  memset(pubKicNote, 0, sizeof(struct Message));
+  pubKicNote->senderID = fromKicId;
+  pubKicNote->receiverID = hearKicEnv->env_id;
+  pubKicNote->type = noteKicKind;
+  pubKicNote->length = 0;
 
-    acquire_kspinlock( &(hearBox_ahmed->lk) );
-    if( gs_prvAlive_hany[hearSlot_ahmed] && hearEnv_ahmed->myMailBox == hearBox_ahmed && hearBox_ahmed->msgsCnt < hearBox_ahmed->msgsMaxCnt )
-    {
-        LIST_INSERT_TAIL( &(hearBox_ahmed->messages), pubNote_ahmed );
-        hearBox_ahmed->msgsCnt++;
-        int noteHad_ahmed = qGrab_ahmed();
-        wakeup_one( &(hearBox_ahmed->blockedReceivers) );
-        qDrop_ahmed( noteHad_ahmed );
-        pubNote_ahmed = NULL;
-    }
-    release_kspinlock( &(hearBox_ahmed->lk) );
+  acquire_kspinlock(&(hearKicBox->lk));
+  if (prvKicAlive[hearKicSlot] && hearKicEnv->myMailBox == hearKicBox && hearKicBox->msgsCnt < hearKicBox->msgsMaxCnt)
+  {
+    LIST_INSERT_TAIL(&(hearKicBox->messages), pubKicNote);
+    hearKicBox->msgsCnt++;
+    int noteKicHad = qKicGrab();
+    wakeup_one(&(hearKicBox->blockedReceivers));
+    qKicDrop(noteKicHad);
+    pubKicNote = NULL;
+  }
+  release_kspinlock(&(hearKicBox->lk));
 
-    if( pubNote_ahmed != NULL ) kfree( pubNote_ahmed );
+  if (pubKicNote != NULL)
+    kfree(pubKicNote);
 }
 
 static int
-wipePubBox_ahmed( struct Mailbox* wipeBox_ahmed )
+wipeKicPubBox(struct Mailbox *wipeKicBox)
 {
-    int wipeIdx_ahmed = pubIdx_ahmed( wipeBox_ahmed );
+  int wipeKicIdx = pubKicIdx(wipeKicBox);
 
-    if( wipeIdx_ahmed < 0 )
-        return E_MB_NOT_EXIST;
+  if (wipeKicIdx < 0)
+    return E_MB_NOT_EXIST;
 
-    acquire_kspinlock( &gs_boxListLk_ahmed );
-    acquire_kspinlock( &(wipeBox_ahmed->lk) );
-    if( !gs_pubAlive_ahmed[wipeIdx_ahmed] )
+  acquire_kspinlock(&boxKicListLk);
+  acquire_kspinlock(&(wipeKicBox->lk));
+  if (!pubKicAlive[wipeKicIdx])
+  {
+    release_kspinlock(&(wipeKicBox->lk));
+    release_kspinlock(&boxKicListLk);
+    return E_MB_NOT_EXIST;
+  }
+  pubKicAlive[wipeKicIdx] = 0;
+  pubKicGen[wipeKicIdx]++;
+  LIST_REMOVE(&mailbox_list, wipeKicBox);
+  release_kspinlock(&boxKicListLk);
+  uint32 wipeKicOwner = wipeKicBox->ownerID;
+  uint32 peerKicIds[1 + MB_MAX_SENDERS + MB_MAX_RECEIVERS];
+  uint8 peerKicRoles[1 + MB_MAX_SENDERS + MB_MAX_RECEIVERS];
+  int peerKicCnt = 0;
+  if (wipeKicOwner != 0)
+  {
+    peerKicIds[peerKicCnt] = wipeKicOwner;
+    peerKicRoles[peerKicCnt] = MB_OWNER;
+    peerKicCnt++;
+  }
+  for (int wipeKicSndIt = 0; wipeKicSndIt < MB_MAX_SENDERS; wipeKicSndIt++)
+  {
+    if (wipeKicBox->senders[wipeKicSndIt] != 0)
     {
-        release_kspinlock( &(wipeBox_ahmed->lk) );
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_MB_NOT_EXIST;
+      peerKicIds[peerKicCnt] = wipeKicBox->senders[wipeKicSndIt];
+      peerKicRoles[peerKicCnt] = MB_SENDER;
+      peerKicCnt++;
     }
-    gs_pubAlive_ahmed[wipeIdx_ahmed] = 0;
-    gs_pubGen_ahmed[wipeIdx_ahmed]++;
-    LIST_REMOVE( &mailbox_list, wipeBox_ahmed );
-    release_kspinlock( &gs_boxListLk_ahmed );
-    uint32 wipeOwner_ahmed = wipeBox_ahmed->ownerID;
-    uint32 peerIds_ahmed[1 + MB_MAX_SENDERS + MB_MAX_RECEIVERS];
-    uint8 peerRoles_ahmed[1 + MB_MAX_SENDERS + MB_MAX_RECEIVERS];
-    int peerCnt_ahmed = 0;
-    if( wipeOwner_ahmed != 0 )
+  }
+  for (int wipeKicRcvIt = 0; wipeKicRcvIt < MB_MAX_RECEIVERS; wipeKicRcvIt++)
+  {
+    if (wipeKicBox->receivers[wipeKicRcvIt] != 0)
     {
-        peerIds_ahmed[peerCnt_ahmed] = wipeOwner_ahmed; peerRoles_ahmed[peerCnt_ahmed] = MB_OWNER; peerCnt_ahmed++;
+      peerKicIds[peerKicCnt] = wipeKicBox->receivers[wipeKicRcvIt];
+      peerKicRoles[peerKicCnt] = MB_RECEIVER;
+      peerKicCnt++;
     }
-    for( int wipeSndIt_ahmed = 0; wipeSndIt_ahmed < MB_MAX_SENDERS; wipeSndIt_ahmed++ )
-    {
-        if( wipeBox_ahmed->senders[wipeSndIt_ahmed] != 0 )
-        {
-        peerIds_ahmed[peerCnt_ahmed] = wipeBox_ahmed->senders[wipeSndIt_ahmed]; peerRoles_ahmed[peerCnt_ahmed] = MB_SENDER; peerCnt_ahmed++; }
-    }
-    for( int wipeRcvIt_ahmed = 0; wipeRcvIt_ahmed < MB_MAX_RECEIVERS; wipeRcvIt_ahmed++ )
-    {
-        if( wipeBox_ahmed->receivers[wipeRcvIt_ahmed] != 0 )
-        {
-        peerIds_ahmed[peerCnt_ahmed] = wipeBox_ahmed->receivers[wipeRcvIt_ahmed]; peerRoles_ahmed[peerCnt_ahmed] = MB_RECEIVER; peerCnt_ahmed++; }
-    }
+  }
 
-    struct Message* wipeMsg_ahmed;
-    while( (wipeMsg_ahmed = LIST_FIRST( &(wipeBox_ahmed->messages) )) != NULL )
-    {
-        LIST_REMOVE( &(wipeBox_ahmed->messages), wipeMsg_ahmed );
-        kfree( wipeMsg_ahmed );
-    }
-    struct Env_Queue parkSnd_ahmed, parkRcv_ahmed;
-    init_queue( &parkSnd_ahmed );
-    init_queue( &parkRcv_ahmed );
-    {
-        int wipeHad_ahmed = qGrab_ahmed();
-        struct Env* movedEnv_ahmed;
-        while( (movedEnv_ahmed = dequeue( &(wipeBox_ahmed->blockedSenders.queue) )) != NULL )
-            enqueue( &parkSnd_ahmed, movedEnv_ahmed );
-        while( (movedEnv_ahmed = dequeue( &(wipeBox_ahmed->blockedReceivers.queue) )) != NULL )
-            enqueue( &parkRcv_ahmed, movedEnv_ahmed );
-        qDrop_ahmed( wipeHad_ahmed );
-    }
-    memset( wipeBox_ahmed->senders, 0, sizeof( wipeBox_ahmed->senders ) );
-    memset( wipeBox_ahmed->receivers, 0, sizeof( wipeBox_ahmed->receivers ) );
-    memset( wipeBox_ahmed->name, 0, NAMELEN );
-    wipeBox_ahmed->ownerID = 0;
-    wipeBox_ahmed->msgsCnt = 0;
-    wipeBox_ahmed->msgsMaxCnt = 0;
+  struct Message *wipeKicMsg;
+  while ((wipeKicMsg = LIST_FIRST(&(wipeKicBox->messages))) != NULL)
+  {
+    LIST_REMOVE(&(wipeKicBox->messages), wipeKicMsg);
+    kfree(wipeKicMsg);
+  }
+  struct Env_Queue parkKicSnd, parkKicRcv;
+  init_queue(&parkKicSnd);
+  init_queue(&parkKicRcv);
+  {
+    int wipeKicHad = qKicGrab();
+    struct Env *movedKicEnv;
+    while ((movedKicEnv = dequeue(&(wipeKicBox->blockedSenders.queue))) != NULL)
+      enqueue(&parkKicSnd, movedKicEnv);
+    while ((movedKicEnv = dequeue(&(wipeKicBox->blockedReceivers.queue))) != NULL)
+      enqueue(&parkKicRcv, movedKicEnv);
+    qKicDrop(wipeKicHad);
+  }
+  memset(wipeKicBox->senders, 0, sizeof(wipeKicBox->senders));
+  memset(wipeKicBox->receivers, 0, sizeof(wipeKicBox->receivers));
+  memset(wipeKicBox->name, 0, NAMELEN);
+  wipeKicBox->ownerID = 0;
+  wipeKicBox->msgsCnt = 0;
+  wipeKicBox->msgsMaxCnt = 0;
 
-    for( int peerIt_ahmed = 0; peerIt_ahmed < peerCnt_ahmed; peerIt_ahmed++ )
+  for (int peerKicIt = 0; peerKicIt < peerKicCnt; peerKicIt++)
+  {
+    struct Env *peerKicEnv = NULL;
+    if (envid2env(peerKicIds[peerKicIt], &peerKicEnv, 0) < 0 || peerKicEnv == NULL)
+      continue;
+    acquire_kspinlock(&(peerKicEnv->mailboxHandles.handleslock));
+    struct MailboxHandle *peerKicHndl = hndlKicByBox(peerKicEnv, wipeKicBox, peerKicRoles[peerKicIt]);
+    if (peerKicHndl != NULL)
     {
-        struct Env* peerEnv_ahmed = NULL;
-        if( envid2env( peerIds_ahmed[peerIt_ahmed], &peerEnv_ahmed, 0 ) < 0 || peerEnv_ahmed == NULL )
-            continue;
-        acquire_kspinlock( &(peerEnv_ahmed->mailboxHandles.handleslock) );
-        struct MailboxHandle* peerHndl_ahmed = hndlByBox_ahmed( peerEnv_ahmed, wipeBox_ahmed, peerRoles_ahmed[peerIt_ahmed] );
-        if( peerHndl_ahmed != NULL )
-        {
-            LIST_REMOVE( &(peerEnv_ahmed->mailboxHandles.mailbox_handles_list), peerHndl_ahmed );
-            free_mailbox_handle( peerEnv_ahmed, peerHndl_ahmed );
-        }
-        release_kspinlock( &(peerEnv_ahmed->mailboxHandles.handleslock) );
+      LIST_REMOVE(&(peerKicEnv->mailboxHandles.mailbox_handles_list), peerKicHndl);
+      free_mailbox_handle(peerKicEnv, peerKicHndl);
     }
-    release_kspinlock( &(wipeBox_ahmed->lk) );
+    release_kspinlock(&(peerKicEnv->mailboxHandles.handleslock));
+  }
+  release_kspinlock(&(wipeKicBox->lk));
 
-    struct Env* wakeEnv_ahmed;
-    while( (wakeEnv_ahmed = dequeue( &parkSnd_ahmed )) != NULL )
-    {
-        tellPubGone_ahmed( wipeOwner_ahmed, wakeEnv_ahmed, MSG_SEND_INV_MB );
-        int sndWakeHad_ahmed = qGrab_ahmed();
-        sched_insert_ready( wakeEnv_ahmed );
-        qDrop_ahmed( sndWakeHad_ahmed );
-    }
-    while( (wakeEnv_ahmed = dequeue( &parkRcv_ahmed )) != NULL )
-    {
-        tellPubGone_ahmed( wipeOwner_ahmed, wakeEnv_ahmed, MSG_RCV_INV_MB );
-        int rcvWakeHad_ahmed = qGrab_ahmed();
-        sched_insert_ready( wakeEnv_ahmed );
-        qDrop_ahmed( rcvWakeHad_ahmed );
-    }
-    return 0;
+  struct Env *wakeKicEnv;
+  while ((wakeKicEnv = dequeue(&parkKicSnd)) != NULL)
+  {
+    tellKicPubGone(wipeKicOwner, wakeKicEnv, MSG_SEND_INV_MB);
+    int sndKicWakeHad = qKicGrab();
+    sched_insert_ready(wakeKicEnv);
+    qKicDrop(sndKicWakeHad);
+  }
+  while ((wakeKicEnv = dequeue(&parkKicRcv)) != NULL)
+  {
+    tellKicPubGone(wipeKicOwner, wakeKicEnv, MSG_RCV_INV_MB);
+    int rcvKicWakeHad = qKicGrab();
+    sched_insert_ready(wakeKicEnv);
+    qKicDrop(rcvKicWakeHad);
+  }
+  return 0;
 }
-
 
 //==================================================================================//
 //============================== GIVEN FUNCTIONS ===================================//
 //==================================================================================//
 /******************************************************************************/
-//TODO: [PROJECT'26.IM#5] IPC#2 - [0] GIVEN FUNCTIONS
+// TODO: [PROJECT'26.IM#5] IPC#2 - [0] GIVEN FUNCTIONS
 //=============================
-// [1] Allocate MailboxHandle:
+//  [1] Allocate MailboxHandle:
 //=============================
-//Allocate MailboxHandle object from the local storage of the given env
-//Return:
+// Allocate MailboxHandle object from the local storage of the given env
+// Return:
 //	a) if found: new MailboxHandle object
 //	b) else: NULL
-struct MailboxHandle* allocate_mailbox_handle(struct Env* e)
+struct MailboxHandle *allocate_mailbox_handle(struct Env *e)
 {
-	struct MailboxHandle* handle = LIST_FIRST(&(e->__fmbhl__));
-	if (handle == NULL) return NULL;
-	LIST_REMOVE(&(e->__fmbhl__), handle);
-	return handle;
+  struct MailboxHandle *handle = LIST_FIRST(&(e->__fmbhl__));
+  if (handle == NULL)
+    return NULL;
+  LIST_REMOVE(&(e->__fmbhl__), handle);
+  return handle;
 }
 //===========================
 // [2] Free MailboxHandle:
 //===========================
-//Free MailboxHandle object by adding it to the local storage of the given env
-void free_mailbox_handle(struct Env* e, struct MailboxHandle* mailboxHandle)
+// Free MailboxHandle object by adding it to the local storage of the given env
+void free_mailbox_handle(struct Env *e, struct MailboxHandle *mailboxHandle)
 {
-	if (mailboxHandle == NULL) return ;
-	memset(mailboxHandle, 0, sizeof(struct MailboxHandle));
-	LIST_INSERT_HEAD(&(e->__fmbhl__), mailboxHandle);
+  if (mailboxHandle == NULL)
+    return;
+  memset(mailboxHandle, 0, sizeof(struct MailboxHandle));
+  LIST_INSERT_HEAD(&(e->__fmbhl__), mailboxHandle);
 }
 /******************************************************************************/
 
@@ -325,210 +348,199 @@ void free_mailbox_handle(struct Env* e, struct MailboxHandle* mailboxHandle)
 /**********************/
 int ipc_create_env_mailbox(struct Env *e, uint32 mailboxSize)
 {
-	//TODO: [PROJECT'26.IM#4] IPC#1 - [2] ipc_create_env_mailbox
-	//Your code is here
-	//Comment the following line
-	//warn("Not Implemented Yet!");
+  // TODO: [PROJECT'26.IM#4] IPC#1 - [2] ipc_create_env_mailbox
+  // Your code is here
+  // Comment the following line
+  // warn("Not Implemented Yet!");
 
-	//Note: this function already called in initialize_environment(...)
+  // Note: this function already called in initialize_environment(...)
 
-	int crSlot_hany = (e == NULL) ? -1 : prvSlot_hany(e);
+  int crKicSlot = (e == NULL) ? -1 : prvKicSlot(e);
 
-	if (crSlot_hany < 0 || mailboxSize == 0 || mailboxSize > MB_MAX_MESSAGES)
-		return E_MB_INV_REQUEST;
-	struct Mailbox* crBox_hany = &(gs_prvBoxes_hany[crSlot_hany]);
-	acquire_kspinlock(&(crBox_hany->lk));
-	{
-		if (crBox_hany->lk.name[0] == 0)
-			strcpy(crBox_hany->lk.name, "private mailbox lk");
+  if (crKicSlot < 0 || mailboxSize == 0 || mailboxSize > MB_MAX_MESSAGES)
+    return E_MB_INV_REQUEST;
+  struct Mailbox *crKicBox = &(prvKicBoxes[crKicSlot]);
+  acquire_kspinlock(&(crKicBox->lk));
+  {
+    if (crKicBox->lk.name[0] == 0)
+      strcpy(crKicBox->lk.name, "private mailbox lk");
 
-		if (gs_prvAlive_hany[crSlot_hany]) {
-			if (e->myMailBox == crBox_hany) {
-				release_kspinlock(&(crBox_hany->lk));
-				return 0;
-			}
-			if (e->myMailBox != NULL) {
-				release_kspinlock(&(crBox_hany->lk));
-				return E_MB_INV_REQUEST;
-			}
-			gs_prvAlive_hany[crSlot_hany] = 0;
-			gs_prvGen_hany[crSlot_hany]++;
-			struct Message* staleMsg_hany;
-			while ((staleMsg_hany = LIST_FIRST(&(crBox_hany->messages))) != NULL) {
-				LIST_REMOVE(&(crBox_hany->messages), staleMsg_hany);
-				kfree(staleMsg_hany);
-			}
-			wakeup_all(&(crBox_hany->blockedSenders));
-		}
-		LIST_INIT(&(crBox_hany->messages));
-		crBox_hany->msgsCnt = 0;
-		crBox_hany->msgsMaxCnt = mailboxSize;
-		crBox_hany->ownerID = 0;
-		memset(crBox_hany->name, 0, NAMELEN);
-		memset(crBox_hany->senders, 0, sizeof(crBox_hany->senders));
-		memset(crBox_hany->receivers, 0, sizeof(crBox_hany->receivers));
-		int crHadQ_hany = holding_kspinlock(&ProcessQueues.qlock);
-		if (!crHadQ_hany) acquire_kspinlock(&ProcessQueues.qlock);
-		init_channel(&(crBox_hany->blockedSenders), "private mb senders");
-		init_channel(&(crBox_hany->blockedReceivers), "private mb receivers");
-		if (!crHadQ_hany) release_kspinlock(&ProcessQueues.qlock);
+    if (prvKicAlive[crKicSlot])
+    {
+      if (e->myMailBox == crKicBox)
+      {
+        release_kspinlock(&(crKicBox->lk));
+        return 0;
+      }
+      if (e->myMailBox != NULL)
+      {
+        release_kspinlock(&(crKicBox->lk));
+        return E_MB_INV_REQUEST;
+      }
+      prvKicAlive[crKicSlot] = 0;
+      prvKicGen[crKicSlot]++;
+      struct Message *staleKicMsg;
+      while ((staleKicMsg = LIST_FIRST(&(crKicBox->messages))) != NULL)
+      {
+        LIST_REMOVE(&(crKicBox->messages), staleKicMsg);
+        kfree(staleKicMsg);
+      }
+      wakeup_all(&(crKicBox->blockedSenders));
+    }
+    LIST_INIT(&(crKicBox->messages));
+    crKicBox->msgsCnt = 0;
+    crKicBox->msgsMaxCnt = mailboxSize;
+    crKicBox->ownerID = 0;
+    memset(crKicBox->name, 0, NAMELEN);
+    memset(crKicBox->senders, 0, sizeof(crKicBox->senders));
+    memset(crKicBox->receivers, 0, sizeof(crKicBox->receivers));
+    int crKicHadQ = holding_kspinlock(&ProcessQueues.qlock);
+    if (!crKicHadQ)
+      acquire_kspinlock(&ProcessQueues.qlock);
+    init_channel(&(crKicBox->blockedSenders), "private mb senders");
+    init_channel(&(crKicBox->blockedReceivers), "private mb receivers");
+    if (!crKicHadQ)
+      release_kspinlock(&ProcessQueues.qlock);
 
-		gs_prvAlive_hany[crSlot_hany] = 1;
-		e->myMailBox = crBox_hany;
-	}
-	release_kspinlock(&(crBox_hany->lk));
-	return 0;
+    prvKicAlive[crKicSlot] = 1;
+    e->myMailBox = crKicBox;
+  }
+  release_kspinlock(&(crKicBox->lk));
+  return 0;
 }
 int ipc_delete_env_mailbox(struct Env *e)
 {
-	//TODO: [PROJECT'26.IM#4] IPC#1 - [3] ipc_delete_env_mailbox
-	//Your code is here
-	//Comment the following line
-	//panic("ipc_delete_env_mailbox() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#4] IPC#1 - [3] ipc_delete_env_mailbox
+  // Your code is here
+  // Comment the following line
+  // panic("ipc_delete_env_mailbox() is not implemented yet...!!");
 
-	int dlSlot_hany = (e == NULL) ? -1 : prvSlot_hany(e);
+  int dlKicSlot = (e == NULL) ? -1 : prvKicSlot(e);
 
-	if (dlSlot_hany < 0)
-		return E_MB_INV_REQUEST;
-	struct Mailbox* dlBox_hany = e->myMailBox;
-	if (dlBox_hany == NULL)
-		return E_MB_NOT_EXIST;
-	acquire_kspinlock(&(dlBox_hany->lk));
-	if (!gs_prvAlive_hany[dlSlot_hany] || e->myMailBox != dlBox_hany) {
-		release_kspinlock(&(dlBox_hany->lk));
-		return E_MB_NOT_EXIST;
-	}
-	gs_prvAlive_hany[dlSlot_hany] = 0;
-	gs_prvGen_hany[dlSlot_hany]++;
-	struct Message* dlMsg_hany;
-	while ((dlMsg_hany = LIST_FIRST(&(dlBox_hany->messages))) != NULL) {
-		LIST_REMOVE(&(dlBox_hany->messages), dlMsg_hany);
-		kfree(dlMsg_hany);
-	}
-	dlBox_hany->msgsCnt = 0;
+  if (dlKicSlot < 0)
+    return E_MB_INV_REQUEST;
+  struct Mailbox *dlKicBox = e->myMailBox;
+  if (dlKicBox == NULL)
+    return E_MB_NOT_EXIST;
+  acquire_kspinlock(&(dlKicBox->lk));
+  if (!prvKicAlive[dlKicSlot] || e->myMailBox != dlKicBox)
+  {
+    release_kspinlock(&(dlKicBox->lk));
+    return E_MB_NOT_EXIST;
+  }
+  prvKicAlive[dlKicSlot] = 0;
+  prvKicGen[dlKicSlot]++;
+  struct Message *dlKicMsg;
+  while ((dlKicMsg = LIST_FIRST(&(dlKicBox->messages))) != NULL)
+  {
+    LIST_REMOVE(&(dlKicBox->messages), dlKicMsg);
+    kfree(dlKicMsg);
+  }
+  dlKicBox->msgsCnt = 0;
 
-	struct Env_Queue dlParked_hany;
-	init_queue(&dlParked_hany);
-	{
-		int dlHadQ_hany = holding_kspinlock(&ProcessQueues.qlock);
-		if (!dlHadQ_hany) acquire_kspinlock(&ProcessQueues.qlock);
-		struct Env* dlMover_hany;
-		while ((dlMover_hany = dequeue(&(dlBox_hany->blockedSenders.queue))) != NULL)
-			enqueue(&dlParked_hany, dlMover_hany);
-		if (!dlHadQ_hany) release_kspinlock(&ProcessQueues.qlock);
-	}
-	dlBox_hany->ownerID = 0;
-	memset(dlBox_hany->name, 0, NAMELEN);
-	dlBox_hany->msgsMaxCnt = 0;
-	memset(dlBox_hany->senders, 0, sizeof(dlBox_hany->senders));
-	memset(dlBox_hany->receivers, 0, sizeof(dlBox_hany->receivers));
-	e->myMailBox = NULL;
-	release_kspinlock(&(dlBox_hany->lk));
-	{
-		struct Env* dlWakee_hany;
-		while ((dlWakee_hany = dequeue(&dlParked_hany)) != NULL) {
-			tellSndGone_hany(e, dlWakee_hany);
+  struct Env_Queue dlKicParked;
+  init_queue(&dlKicParked);
+  {
+    int dlKicHadQ = holding_kspinlock(&ProcessQueues.qlock);
+    if (!dlKicHadQ)
+      acquire_kspinlock(&ProcessQueues.qlock);
+    struct Env *dlKicMover;
+    while ((dlKicMover = dequeue(&(dlKicBox->blockedSenders.queue))) != NULL)
+      enqueue(&dlKicParked, dlKicMover);
+    if (!dlKicHadQ)
+      release_kspinlock(&ProcessQueues.qlock);
+  }
+  dlKicBox->ownerID = 0;
+  memset(dlKicBox->name, 0, NAMELEN);
+  dlKicBox->msgsMaxCnt = 0;
+  memset(dlKicBox->senders, 0, sizeof(dlKicBox->senders));
+  memset(dlKicBox->receivers, 0, sizeof(dlKicBox->receivers));
+  e->myMailBox = NULL;
+  release_kspinlock(&(dlKicBox->lk));
+  {
+    struct Env *dlKicWakee;
+    while ((dlKicWakee = dequeue(&dlKicParked)) != NULL)
+    {
+      tellKicSndGone(e, dlKicWakee);
 
-			int dlWakeHadQ_hany = holding_kspinlock(&ProcessQueues.qlock);
-			if (!dlWakeHadQ_hany) acquire_kspinlock(&ProcessQueues.qlock);
-			sched_insert_ready(dlWakee_hany);
-			if (!dlWakeHadQ_hany) release_kspinlock(&ProcessQueues.qlock);
-		}
-	}
+      int dlKicWakeHadQ = holding_kspinlock(&ProcessQueues.qlock);
+      if (!dlKicWakeHadQ)
+        acquire_kspinlock(&ProcessQueues.qlock);
+      sched_insert_ready(dlKicWakee);
+      if (!dlKicWakeHadQ)
+        release_kspinlock(&ProcessQueues.qlock);
+    }
+  }
 
-	return 0;
+  return 0;
 }
 
-int wipeEnvBoxes_ahmedB( struct Env* quitEnv_ahmedB )
-{
-    if( quitEnv_ahmedB == NULL )
-        return E_MB_INV_REQUEST;
-
-    struct Mailbox* ownBoxes_ahmedB[MB_MAX_HANDLES];
-    int ownCnt_ahmedB = 0;
-    acquire_kspinlock( &(quitEnv_ahmedB->mailboxHandles.handleslock) );
-    {
-        struct MailboxHandle* ownHndlIt_ahmedB = NULL;
-        LIST_FOREACH( ownHndlIt_ahmedB, &(quitEnv_ahmedB->mailboxHandles.mailbox_handles_list), MailboxHandle )
-        {
-            if( ownHndlIt_ahmedB->connectionType == MB_OWNER && ownCnt_ahmedB < MB_MAX_HANDLES )
-                ownBoxes_ahmedB[ownCnt_ahmedB++] = (struct Mailbox*)(ownHndlIt_ahmedB->mailboxVA);
-        }
-    }
-    release_kspinlock( &(quitEnv_ahmedB->mailboxHandles.handleslock) );
-
-    for( int ownIt_ahmedB = 0; ownIt_ahmedB < ownCnt_ahmedB; ownIt_ahmedB++ )
-    {
-        wipePubBox_ahmed( ownBoxes_ahmedB[ownIt_ahmedB] );
-    }
-    return 0;
-}
 int ipc_get_mailbox(uint32 mailboxHandle, struct Mailbox **mb, uint8 connectType)
 {
-	//TODO: [PROJECT'26.IM#5] IPC#2 - [5] ipc_get_mailbox
-	//Your code is here
-	//Comment the following line
-	//panic("ipc_get_mailbox() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#5] IPC#2 - [5] ipc_get_mailbox
+  // Your code is here
+  // Comment the following line
+  // panic("ipc_get_mailbox() is not implemented yet...!!");
 
-	/* Get a pointer to the mailbox object using the info from the given handle
-	 * "mb" is a return param (passed by reference)
-	 */
+  /* Get a pointer to the mailbox object using the info from the given handle
+   * "mb" is a return param (passed by reference)
+   */
 
-    struct Env* gmEnv_ahmed = get_cpu_proc();
+  struct Env *gmKicEnv = get_cpu_proc();
 
-    if( gmEnv_ahmed == NULL || mb == NULL )
-        return E_MB_NOT_EXIST;
-    acquire_kspinlock( &(gmEnv_ahmed->mailboxHandles.handleslock) );
-    struct MailboxHandle* gmHndl_ahmed = hndlByVal_ahmed( gmEnv_ahmed, mailboxHandle );
-    if( gmHndl_ahmed == NULL )
+  if (gmKicEnv == NULL || mb == NULL)
+    return E_MB_NOT_EXIST;
+  acquire_kspinlock(&(gmKicEnv->mailboxHandles.handleslock));
+  struct MailboxHandle *gmKicHndl = hndlKicByVal(gmKicEnv, mailboxHandle);
+  if (gmKicHndl == NULL)
+  {
+    release_kspinlock(&(gmKicEnv->mailboxHandles.handleslock));
+    return E_MB_NOT_EXIST;
+  }
+  uint32 gmKicBoxVA = gmKicHndl->mailboxVA;
+  uint8 gmKicRole = gmKicHndl->connectionType;
+  release_kspinlock(&(gmKicEnv->mailboxHandles.handleslock));
+
+  struct Mailbox *gmKicBox = (struct Mailbox *)gmKicBoxVA;
+  int gmKicIdx = pubKicIdx(gmKicBox);
+  if (gmKicIdx < 0)
+    return E_MB_NOT_EXIST;
+  int gmKicRes = 0;
+  acquire_kspinlock(&(gmKicBox->lk));
+  if (!pubKicAlive[gmKicIdx])
+  {
+    gmKicRes = E_MB_NOT_EXIST;
+  }
+  else if (connectType == MB_OWNER)
+  {
+    if (gmKicRole != MB_OWNER || gmKicBox->ownerID != gmKicEnv->env_id)
+      gmKicRes = E_MB_INV_OWNER;
+  }
+  else if (connectType == MB_SENDER || connectType == MB_RECEIVER)
+  {
+    if (gmKicRole == MB_OWNER)
     {
-        release_kspinlock( &(gmEnv_ahmed->mailboxHandles.handleslock) );
-        return E_MB_NOT_EXIST;
+      if (gmKicBox->ownerID != gmKicEnv->env_id)
+        gmKicRes = E_MB_INV_OWNER;
     }
-    uint32 gmBoxVA_ahmed = gmHndl_ahmed->mailboxVA;
-    uint8 gmRole_ahmed = gmHndl_ahmed->connectionType;
-    release_kspinlock( &(gmEnv_ahmed->mailboxHandles.handleslock) );
-
-    struct Mailbox* gmBox_ahmed = (struct Mailbox*)gmBoxVA_ahmed;
-    int gmIdx_ahmed = pubIdx_ahmed( gmBox_ahmed );
-    if( gmIdx_ahmed < 0 )
-        return E_MB_NOT_EXIST;
-    int gmRes_ahmed = 0;
-    acquire_kspinlock( &(gmBox_ahmed->lk) );
-    if( !gs_pubAlive_ahmed[gmIdx_ahmed] )
+    else if (gmKicRole != connectType)
     {
-        gmRes_ahmed = E_MB_NOT_EXIST;
-    }
-    else if( connectType == MB_OWNER )
-    {
-        if( gmRole_ahmed != MB_OWNER || gmBox_ahmed->ownerID != gmEnv_ahmed->env_id )
-            gmRes_ahmed = E_MB_INV_OWNER;
-    }
-    else if( connectType == MB_SENDER || connectType == MB_RECEIVER )
-    {
-        if( gmRole_ahmed == MB_OWNER )
-        {
-            if( gmBox_ahmed->ownerID != gmEnv_ahmed->env_id )
-                gmRes_ahmed = E_MB_INV_OWNER;
-        }
-        else if( gmRole_ahmed != connectType )
-        {
-            gmRes_ahmed = E_MB_INV_REQUEST;
-        }
-        else
-        {
-            gmRes_ahmed = pubMayUse_ahmed( gmBox_ahmed, gmIdx_ahmed, gmEnv_ahmed, connectType );
-        }
+      gmKicRes = E_MB_INV_REQUEST;
     }
     else
     {
-        gmRes_ahmed = E_MB_INV_REQUEST;
+      gmKicRes = pubKicMayUse(gmKicBox, gmKicIdx, gmKicEnv, connectType);
     }
-    release_kspinlock( &(gmBox_ahmed->lk) );
+  }
+  else
+  {
+    gmKicRes = E_MB_INV_REQUEST;
+  }
+  release_kspinlock(&(gmKicBox->lk));
 
-    if( gmRes_ahmed == 0 )
-        *mb = gmBox_ahmed;
-    return gmRes_ahmed;
+  if (gmKicRes == 0)
+    *mb = gmKicBox;
+  return gmKicRes;
 }
 
 /*************************/
@@ -536,561 +548,591 @@ int ipc_get_mailbox(uint32 mailboxHandle, struct Mailbox **mb, uint8 connectType
 /*************************/
 int sys_ipc_send(uint32 destMailboxHandle, struct Message *msg)
 {
-	//TODO: [PROJECT'26.IM#4] IPC#1 - [5] sys_ipc_send
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_send() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#4] IPC#1 - [5] sys_ipc_send
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_send() is not implemented yet...!!");
 
-	struct Env* txEnv_hany = get_cpu_proc();
+  struct Env *txKicEnv = get_cpu_proc();
 
-	if (txEnv_hany == NULL || !msgPtrOk_hany(msg))
-		return E_MB_INV_MSG;
+  if (txKicEnv == NULL || !msgKicPtrOk(msg))
+    return E_MB_INV_MSG;
 
-	uint32 txFrom_hany = msg->senderID;
-	uint32 txTo_hany = msg->receiverID;
-	uint8 txKind_hany = msg->type;
-	uint16 txLen_hany = 0;
-	if (txKind_hany < MSG_DATA || txKind_hany > MSG_SHR_MEM)
-		return E_MB_INV_MSG;
-	if (txKind_hany == MSG_DATA) {
-		txLen_hany = msg->length;
-		if (txLen_hany > MSG_MAX_SIZE)
-			return E_MB_INV_MSG;
-	}
-	if (txFrom_hany != txEnv_hany->env_id)
-		return E_MB_INV_MSG;
+  uint32 txKicFrom = msg->senderID;
+  uint32 txKicTo = msg->receiverID;
+  uint8 txKicKind = msg->type;
+  uint16 txKicLen = 0;
+  if (txKicKind < MSG_DATA || txKicKind > MSG_SHR_MEM)
+    return E_MB_INV_MSG;
+  if (txKicKind == MSG_DATA)
+  {
+    txKicLen = msg->length;
+    if (txKicLen > MSG_MAX_SIZE)
+      return E_MB_INV_MSG;
+  }
+  if (txKicFrom != txKicEnv->env_id)
+    return E_MB_INV_MSG;
 
-	struct Mailbox* txBox_hany = NULL;
-	struct Env* txDest_hany = NULL;
-	int txSlot_hany = -1;
-	if (destMailboxHandle == 0) {
-		if (txTo_hany == 0 || envid2env(txTo_hany, &txDest_hany, 0) < 0 || txDest_hany == NULL)
-			return E_MB_NOT_EXIST;
-		txSlot_hany = prvSlot_hany(txDest_hany);
-		txBox_hany = txDest_hany->myMailBox;
-		if (txSlot_hany < 0 || txBox_hany == NULL)
-			return E_MB_NOT_EXIST;
-	}
-	else {
-		int txBoxRes_hany = ipc_get_mailbox(destMailboxHandle, &txBox_hany, MB_SENDER);
-		if (txBoxRes_hany < 0)
-			return txBoxRes_hany;
-		if (txBox_hany == NULL)
-			return E_MB_NOT_EXIST;
-	}
-	struct Message* txCopy_hany = kmalloc(sizeof(struct Message));
-	if (txCopy_hany == NULL)
-		return E_NO_MEM;
-	memset(txCopy_hany, 0, sizeof(struct Message));
-	txCopy_hany->senderID = txFrom_hany;
-	txCopy_hany->receiverID = txTo_hany;
-	txCopy_hany->type = txKind_hany;
-	if (txKind_hany == MSG_DATA) {
-		memcpy(txCopy_hany->data, msg->data, txLen_hany);
-		txCopy_hany->length = txLen_hany;
-	}
-	else {
-		txCopy_hany->length = 0;
-	}
+  struct Mailbox *txKicBox = NULL;
+  struct Env *txKicDest = NULL;
+  int txKicSlot = -1;
+  if (destMailboxHandle == 0)
+  {
+    if (txKicTo == 0 || envid2env(txKicTo, &txKicDest, 0) < 0 || txKicDest == NULL)
+      return E_MB_NOT_EXIST;
+    txKicSlot = prvKicSlot(txKicDest);
+    txKicBox = txKicDest->myMailBox;
+    if (txKicSlot < 0 || txKicBox == NULL)
+      return E_MB_NOT_EXIST;
+  }
+  else
+  {
+    int txKicBoxRes = ipc_get_mailbox(destMailboxHandle, &txKicBox, MB_SENDER);
+    if (txKicBoxRes < 0)
+      return txKicBoxRes;
+    if (txKicBox == NULL)
+      return E_MB_NOT_EXIST;
+  }
+  struct Message *txKicCopy = kmalloc(sizeof(struct Message));
+  if (txKicCopy == NULL)
+    return E_NO_MEM;
+  memset(txKicCopy, 0, sizeof(struct Message));
+  txKicCopy->senderID = txKicFrom;
+  txKicCopy->receiverID = txKicTo;
+  txKicCopy->type = txKicKind;
+  if (txKicKind == MSG_DATA)
+  {
+    memcpy(txKicCopy->data, msg->data, txKicLen);
+    txKicCopy->length = txKicLen;
+  }
+  else
+  {
+    txKicCopy->length = 0;
+  }
 
-	acquire_kspinlock(&(txBox_hany->lk));
-	uint32 txGen_hany = 0;
-	int txPubIdx_hany = -1;
-	if (txSlot_hany >= 0) {
-		if (!gs_prvAlive_hany[txSlot_hany] || txDest_hany->myMailBox != txBox_hany) {
-			release_kspinlock(&(txBox_hany->lk));
-			kfree(txCopy_hany);
-			return E_MB_NOT_EXIST;
-		}
-		txGen_hany = gs_prvGen_hany[txSlot_hany];
-	}
-	else {
-		txPubIdx_hany = pubIdx_ahmed(txBox_hany);
-		int txAccess_hany = (txPubIdx_hany < 0) ? E_MB_NOT_EXIST : pubMayUse_ahmed(txBox_hany, txPubIdx_hany, txEnv_hany, MB_SENDER);
-		if (txAccess_hany < 0) {
-			release_kspinlock(&(txBox_hany->lk));
-			kfree(txCopy_hany);
-			return txAccess_hany;
-		}
-		txGen_hany = gs_pubGen_ahmed[txPubIdx_hany];
-	}
+  acquire_kspinlock(&(txKicBox->lk));
+  uint32 txKicGen = 0;
+  int txKicPubIdx = -1;
+  if (txKicSlot >= 0)
+  {
+    if (!prvKicAlive[txKicSlot] || txKicDest->myMailBox != txKicBox)
+    {
+      release_kspinlock(&(txKicBox->lk));
+      kfree(txKicCopy);
+      return E_MB_NOT_EXIST;
+    }
+    txKicGen = prvKicGen[txKicSlot];
+  }
+  else
+  {
+    txKicPubIdx = pubKicIdx(txKicBox);
+    int txKicAccess = (txKicPubIdx < 0) ? E_MB_NOT_EXIST : pubKicMayUse(txKicBox, txKicPubIdx, txKicEnv, MB_SENDER);
+    if (txKicAccess < 0)
+    {
+      release_kspinlock(&(txKicBox->lk));
+      kfree(txKicCopy);
+      return txKicAccess;
+    }
+    txKicGen = pubKicGen[txKicPubIdx];
+  }
 
-	while (txBox_hany->msgsCnt >= txBox_hany->msgsMaxCnt) {
-		sleep(&(txBox_hany->blockedSenders), &(txBox_hany->lk));
-		if (txSlot_hany >= 0 && (!gs_prvAlive_hany[txSlot_hany] || gs_prvGen_hany[txSlot_hany] != txGen_hany)) {
-			release_kspinlock(&(txBox_hany->lk));
-			kfree(txCopy_hany);
-			return E_MB_NOT_EXIST;
-		}
-		if (txSlot_hany < 0 && (!gs_pubAlive_ahmed[txPubIdx_hany] || gs_pubGen_ahmed[txPubIdx_hany] != txGen_hany)) {
-			release_kspinlock(&(txBox_hany->lk));
-			kfree(txCopy_hany);
-			return E_MB_NOT_EXIST;
-		}
-	}
+  while (txKicBox->msgsCnt >= txKicBox->msgsMaxCnt)
+  {
+    sleep(&(txKicBox->blockedSenders), &(txKicBox->lk));
+    if (txKicSlot >= 0 && (!prvKicAlive[txKicSlot] || prvKicGen[txKicSlot] != txKicGen))
+    {
+      release_kspinlock(&(txKicBox->lk));
+      kfree(txKicCopy);
+      return E_MB_NOT_EXIST;
+    }
+    if (txKicSlot < 0 && (!pubKicAlive[txKicPubIdx] || pubKicGen[txKicPubIdx] != txKicGen))
+    {
+      release_kspinlock(&(txKicBox->lk));
+      kfree(txKicCopy);
+      return E_MB_NOT_EXIST;
+    }
+  }
 
-	LIST_INSERT_TAIL(&(txBox_hany->messages), txCopy_hany);
-	txBox_hany->msgsCnt++;
-	wakeup_one(&(txBox_hany->blockedReceivers));
-	release_kspinlock(&(txBox_hany->lk));
+  LIST_INSERT_TAIL(&(txKicBox->messages), txKicCopy);
+  txKicBox->msgsCnt++;
+  wakeup_one(&(txKicBox->blockedReceivers));
+  release_kspinlock(&(txKicBox->lk));
 
-	return 0;
+  return 0;
 }
 int sys_ipc_receive(uint32 srcMailboxHandle, struct Message *msg)
 {
-	//TODO: [PROJECT'26.IM#4] IPC#1 - [7] sys_ipc_receive
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_receive() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#4] IPC#1 - [7] sys_ipc_receive
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_receive() is not implemented yet...!!");
 
-	struct Env* rxEnv_hany = get_cpu_proc();
+  struct Env *rxKicEnv = get_cpu_proc();
 
-	if (rxEnv_hany == NULL || !msgPtrOk_hany(msg))
-		return E_MB_INV_MSG;
+  if (rxKicEnv == NULL || !msgKicPtrOk(msg))
+    return E_MB_INV_MSG;
 
-	uint32 rxTo_hany = msg->receiverID;
-	uint32 rxWant_hany = msg->length;
-	if (rxWant_hany > MSG_MAX_SIZE)
-		return E_MB_INV_MSG;
-	if (rxTo_hany != rxEnv_hany->env_id && rxTo_hany != UINT_MAX)
-		return E_MB_INV_MSG;
-	struct Mailbox* rxBox_hany = NULL;
-	int rxSlot_hany = -1;
-	if (srcMailboxHandle == 0) {
-		rxSlot_hany = prvSlot_hany(rxEnv_hany);
-		rxBox_hany = rxEnv_hany->myMailBox;
-		if (rxSlot_hany < 0 || rxBox_hany == NULL)
-			return E_MB_NOT_EXIST;
-	}
-	else {
-		int rxBoxRes_hany = ipc_get_mailbox(srcMailboxHandle, &rxBox_hany, MB_RECEIVER);
-		if (rxBoxRes_hany < 0)
-			return rxBoxRes_hany;
-		if (rxBox_hany == NULL)
-			return E_MB_NOT_EXIST;
-	}
+  uint32 rxKicTo = msg->receiverID;
+  uint32 rxKicWant = msg->length;
+  if (rxKicWant > MSG_MAX_SIZE)
+    return E_MB_INV_MSG;
+  if (rxKicTo != rxKicEnv->env_id && rxKicTo != UINT_MAX)
+    return E_MB_INV_MSG;
+  struct Mailbox *rxKicBox = NULL;
+  int rxKicSlot = -1;
+  if (srcMailboxHandle == 0)
+  {
+    rxKicSlot = prvKicSlot(rxKicEnv);
+    rxKicBox = rxKicEnv->myMailBox;
+    if (rxKicSlot < 0 || rxKicBox == NULL)
+      return E_MB_NOT_EXIST;
+  }
+  else
+  {
+    int rxKicBoxRes = ipc_get_mailbox(srcMailboxHandle, &rxKicBox, MB_RECEIVER);
+    if (rxKicBoxRes < 0)
+      return rxKicBoxRes;
+    if (rxKicBox == NULL)
+      return E_MB_NOT_EXIST;
+  }
 
-	acquire_kspinlock(&(rxBox_hany->lk));
-	uint32 rxGen_hany = 0;
-	int rxPubIdx_hany = -1;
-	if (rxSlot_hany >= 0) {
-		if (!gs_prvAlive_hany[rxSlot_hany] || rxEnv_hany->myMailBox != rxBox_hany) {
-			release_kspinlock(&(rxBox_hany->lk));
-			return E_MB_NOT_EXIST;
-		}
-		rxGen_hany = gs_prvGen_hany[rxSlot_hany];
-	}
-	else {
-		rxPubIdx_hany = pubIdx_ahmed(rxBox_hany);
-		int rxAccess_hany = (rxPubIdx_hany < 0) ? E_MB_NOT_EXIST : pubMayUse_ahmed(rxBox_hany, rxPubIdx_hany, rxEnv_hany, MB_RECEIVER);
-		if (rxAccess_hany < 0) {
-			release_kspinlock(&(rxBox_hany->lk));
-			return rxAccess_hany;
-		}
-		rxGen_hany = gs_pubGen_ahmed[rxPubIdx_hany];
-	}
-	while (rxBox_hany->msgsCnt == 0 || LIST_FIRST(&(rxBox_hany->messages)) == NULL) {
-		sleep(&(rxBox_hany->blockedReceivers), &(rxBox_hany->lk));
-		if (rxSlot_hany >= 0 && (!gs_prvAlive_hany[rxSlot_hany] || gs_prvGen_hany[rxSlot_hany] != rxGen_hany)) {
-			release_kspinlock(&(rxBox_hany->lk));
-			return E_MB_NOT_EXIST;
-		}
-		if (rxSlot_hany < 0 && (!gs_pubAlive_ahmed[rxPubIdx_hany] || gs_pubGen_ahmed[rxPubIdx_hany] != rxGen_hany)) {
-			release_kspinlock(&(rxBox_hany->lk));
-			return E_MB_NOT_EXIST;
-		}
-	}
+  acquire_kspinlock(&(rxKicBox->lk));
+  uint32 rxKicGen = 0;
+  int rxKicPubIdx = -1;
+  if (rxKicSlot >= 0)
+  {
+    if (!prvKicAlive[rxKicSlot] || rxKicEnv->myMailBox != rxKicBox)
+    {
+      release_kspinlock(&(rxKicBox->lk));
+      return E_MB_NOT_EXIST;
+    }
+    rxKicGen = prvKicGen[rxKicSlot];
+  }
+  else
+  {
+    rxKicPubIdx = pubKicIdx(rxKicBox);
+    int rxKicAccess = (rxKicPubIdx < 0) ? E_MB_NOT_EXIST : pubKicMayUse(rxKicBox, rxKicPubIdx, rxKicEnv, MB_RECEIVER);
+    if (rxKicAccess < 0)
+    {
+      release_kspinlock(&(rxKicBox->lk));
+      return rxKicAccess;
+    }
+    rxKicGen = pubKicGen[rxKicPubIdx];
+  }
+  while (rxKicBox->msgsCnt == 0 || LIST_FIRST(&(rxKicBox->messages)) == NULL)
+  {
+    sleep(&(rxKicBox->blockedReceivers), &(rxKicBox->lk));
+    if (rxKicSlot >= 0 && (!prvKicAlive[rxKicSlot] || prvKicGen[rxKicSlot] != rxKicGen))
+    {
+      release_kspinlock(&(rxKicBox->lk));
+      return E_MB_NOT_EXIST;
+    }
+    if (rxKicSlot < 0 && (!pubKicAlive[rxKicPubIdx] || pubKicGen[rxKicPubIdx] != rxKicGen))
+    {
+      release_kspinlock(&(rxKicBox->lk));
+      return E_MB_NOT_EXIST;
+    }
+  }
 
-	struct Message* rxMsg_hany = LIST_FIRST(&(rxBox_hany->messages));
-	LIST_REMOVE(&(rxBox_hany->messages), rxMsg_hany);
-	rxBox_hany->msgsCnt--;
+  struct Message *rxKicMsg = LIST_FIRST(&(rxKicBox->messages));
+  LIST_REMOVE(&(rxKicBox->messages), rxKicMsg);
+  rxKicBox->msgsCnt--;
 
-	wakeup_one(&(rxBox_hany->blockedSenders));
-	if (rxBox_hany->msgsCnt == 0)
-		wakeup_all(&(rxBox_hany->blockedSenders));
-	release_kspinlock(&(rxBox_hany->lk));
-	msg->senderID = rxMsg_hany->senderID;
-	msg->receiverID = rxMsg_hany->receiverID;
-	msg->type = rxMsg_hany->type;
-	if (rxMsg_hany->type == MSG_DATA) {
-		uint32 rxCopyLen_hany = (rxMsg_hany->length < rxWant_hany) ? rxMsg_hany->length : rxWant_hany;
-		if (rxCopyLen_hany > 0)
-			memcpy(msg->data, rxMsg_hany->data, rxCopyLen_hany);
-		if (rxWant_hany > rxCopyLen_hany)
-			memset(msg->data + rxCopyLen_hany, 0, rxWant_hany - rxCopyLen_hany);
-		msg->length = rxMsg_hany->length;
-	}
-	else {
-		msg->length = 0;
-	}
+  wakeup_one(&(rxKicBox->blockedSenders));
+  if (rxKicBox->msgsCnt == 0)
+    wakeup_all(&(rxKicBox->blockedSenders));
+  release_kspinlock(&(rxKicBox->lk));
+  msg->senderID = rxKicMsg->senderID;
+  msg->receiverID = rxKicMsg->receiverID;
+  msg->type = rxKicMsg->type;
+  if (rxKicMsg->type == MSG_DATA)
+  {
+    uint32 rxKicCopyLen = (rxKicMsg->length < rxKicWant) ? rxKicMsg->length : rxKicWant;
+    if (rxKicCopyLen > 0)
+      memcpy(msg->data, rxKicMsg->data, rxKicCopyLen);
+    if (rxKicWant > rxKicCopyLen)
+      memset(msg->data + rxKicCopyLen, 0, rxKicWant - rxKicCopyLen);
+    msg->length = rxKicMsg->length;
+  }
+  else
+  {
+    msg->length = 0;
+  }
 
-	kfree(rxMsg_hany);
+  kfree(rxKicMsg);
 
-	return 0;
+  return 0;
 }
 int sys_ipc_create_mailbox(char *mailboxName)
 {
-	//TODO: [PROJECT'26.IM#5] IPC#2 - [1] sys_ipc_create_mailbox
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_create_mailbox() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#5] IPC#2 - [1] sys_ipc_create_mailbox
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_create_mailbox() is not implemented yet...!!");
 
-    struct Env* nwEnv_ahmed = get_cpu_proc();
+  struct Env *nwKicEnv = get_cpu_proc();
 
-    if( nwEnv_ahmed == NULL )
-        return E_MB_INV_REQUEST;
-    char nwName_ahmed[NAMELEN];
-    if( takeBoxName_ahmed( mailboxName, nwName_ahmed ) < 0 )
-        return E_MB_INV_REQUEST;
-    uint32 nwOwner_ahmed = nwEnv_ahmed->env_id;
-    acquire_kspinlock( &gs_boxListLk_ahmed );
-    if( gs_boxListLk_ahmed.name[0] == 0 )
-        strcpy( gs_boxListLk_ahmed.name, "public mailbox list lk" );
+  if (nwKicEnv == NULL)
+    return E_MB_INV_REQUEST;
+  char nwKicName[NAMELEN];
+  if (takeKicBoxName(mailboxName, nwKicName) < 0)
+    return E_MB_INV_REQUEST;
+  uint32 nwKicOwner = nwKicEnv->env_id;
+  acquire_kspinlock(&boxKicListLk);
+  if (boxKicListLk.name[0] == 0)
+    strcpy(boxKicListLk.name, "public mailbox list lk");
 
-    struct Mailbox* nwDupIt_ahmed = NULL;
-    LIST_FOREACH( nwDupIt_ahmed, &mailbox_list, Mailbox )
+  struct Mailbox *nwKicDupIt = NULL;
+  LIST_FOREACH(nwKicDupIt, &mailbox_list, Mailbox)
+  {
+    if (nwKicDupIt->ownerID == nwKicOwner && strcmp(nwKicDupIt->name, nwKicName) == 0)
     {
-        if( nwDupIt_ahmed->ownerID == nwOwner_ahmed && strcmp( nwDupIt_ahmed->name, nwName_ahmed ) == 0 )
-        {
-            release_kspinlock( &gs_boxListLk_ahmed );
-            return E_MB_EXIST;
-        }
+      release_kspinlock(&boxKicListLk);
+      return E_MB_EXIST;
     }
-    if( LIST_SIZE( &mailbox_list ) >= MB_MAX_LIST_SIZE )
-    {
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_MB_LIST_FULL;
-    }
-    acquire_kspinlock( &(nwEnv_ahmed->mailboxHandles.handleslock) );
-    int nwNoRoom_ahmed = (LIST_SIZE( &(nwEnv_ahmed->mailboxHandles.mailbox_handles_list) ) >= MB_MAX_HANDLES);
-    release_kspinlock( &(nwEnv_ahmed->mailboxHandles.handleslock) );
-    if( nwNoRoom_ahmed )
-    {
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_MB_HANDLES_FULL;
-    }
+  }
+  if (LIST_SIZE(&mailbox_list) >= MB_MAX_LIST_SIZE)
+  {
+    release_kspinlock(&boxKicListLk);
+    return E_MB_LIST_FULL;
+  }
+  acquire_kspinlock(&(nwKicEnv->mailboxHandles.handleslock));
+  int nwKicNoRoom = (LIST_SIZE(&(nwKicEnv->mailboxHandles.mailbox_handles_list)) >= MB_MAX_HANDLES);
+  release_kspinlock(&(nwKicEnv->mailboxHandles.handleslock));
+  if (nwKicNoRoom)
+  {
+    release_kspinlock(&boxKicListLk);
+    return E_MB_HANDLES_FULL;
+  }
 
-    int nwIdx_ahmed = -1;
-    for( int nwSeekIt_ahmed = 0; nwSeekIt_ahmed < MB_MAX_LIST_SIZE; nwSeekIt_ahmed++ )
+  int nwKicIdx = -1;
+  for (int nwKicSeekIt = 0; nwKicSeekIt < MB_MAX_LIST_SIZE; nwKicSeekIt++)
+  {
+    if (!pubKicAlive[nwKicSeekIt])
     {
-        if( !gs_pubAlive_ahmed[nwSeekIt_ahmed] )
-        {
-        nwIdx_ahmed = nwSeekIt_ahmed; break; }
+      nwKicIdx = nwKicSeekIt;
+      break;
     }
-    if( nwIdx_ahmed < 0 )
-    {
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_NO_MEM;
-    }
-    struct Mailbox* nwBox_ahmed = &(gs_pubBoxes_ahmed[nwIdx_ahmed]);
-    acquire_kspinlock( &(nwBox_ahmed->lk) );
-    if( nwBox_ahmed->lk.name[0] == 0 )
-        strcpy( nwBox_ahmed->lk.name, "public mailbox lk" );
-    LIST_INIT( &(nwBox_ahmed->messages) );
-    nwBox_ahmed->msgsCnt = 0;
-    nwBox_ahmed->msgsMaxCnt = MB_MAX_MESSAGES;
-    nwBox_ahmed->ownerID = nwOwner_ahmed;
-    memset( nwBox_ahmed->name, 0, NAMELEN );
-    strcpy( nwBox_ahmed->name, nwName_ahmed );
-    memset( nwBox_ahmed->senders, 0, sizeof( nwBox_ahmed->senders ) );
-    memset( nwBox_ahmed->receivers, 0, sizeof( nwBox_ahmed->receivers ) );
-    {
-        int nwHad_ahmed = qGrab_ahmed();
-        init_channel( &(nwBox_ahmed->blockedSenders), "public mb senders" );
-        init_channel( &(nwBox_ahmed->blockedReceivers), "public mb receivers" );
-        qDrop_ahmed( nwHad_ahmed );
-    }
-    acquire_kspinlock( &(nwEnv_ahmed->mailboxHandles.handleslock) );
-    struct MailboxHandle* nwHndl_ahmed = NULL;
-    if( LIST_SIZE( &(nwEnv_ahmed->mailboxHandles.mailbox_handles_list) ) < MB_MAX_HANDLES )
-        nwHndl_ahmed = allocate_mailbox_handle( nwEnv_ahmed );
-    if( nwHndl_ahmed == NULL )
-    {
-        release_kspinlock( &(nwEnv_ahmed->mailboxHandles.handleslock) );
-        release_kspinlock( &(nwBox_ahmed->lk) );
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_MB_HANDLES_FULL;
-    }
+  }
+  if (nwKicIdx < 0)
+  {
+    release_kspinlock(&boxKicListLk);
+    return E_NO_MEM;
+  }
+  struct Mailbox *nwKicBox = &(pubKicBoxes[nwKicIdx]);
+  acquire_kspinlock(&(nwKicBox->lk));
+  if (nwKicBox->lk.name[0] == 0)
+    strcpy(nwKicBox->lk.name, "public mailbox lk");
+  LIST_INIT(&(nwKicBox->messages));
+  nwKicBox->msgsCnt = 0;
+  nwKicBox->msgsMaxCnt = MB_MAX_MESSAGES;
+  nwKicBox->ownerID = nwKicOwner;
+  memset(nwKicBox->name, 0, NAMELEN);
+  strcpy(nwKicBox->name, nwKicName);
+  memset(nwKicBox->senders, 0, sizeof(nwKicBox->senders));
+  memset(nwKicBox->receivers, 0, sizeof(nwKicBox->receivers));
+  {
+    int nwKicHad = qKicGrab();
+    init_channel(&(nwKicBox->blockedSenders), "public mb senders");
+    init_channel(&(nwKicBox->blockedReceivers), "public mb receivers");
+    qKicDrop(nwKicHad);
+  }
+  acquire_kspinlock(&(nwKicEnv->mailboxHandles.handleslock));
+  struct MailboxHandle *nwKicHndl = NULL;
+  if (LIST_SIZE(&(nwKicEnv->mailboxHandles.mailbox_handles_list)) < MB_MAX_HANDLES)
+    nwKicHndl = allocate_mailbox_handle(nwKicEnv);
+  if (nwKicHndl == NULL)
+  {
+    release_kspinlock(&(nwKicEnv->mailboxHandles.handleslock));
+    release_kspinlock(&(nwKicBox->lk));
+    release_kspinlock(&boxKicListLk);
+    return E_MB_HANDLES_FULL;
+  }
 
-    nwHndl_ahmed->mailboxVA = (uint32)nwBox_ahmed;
-    nwHndl_ahmed->connectionType = MB_OWNER;
-    LIST_INSERT_TAIL( &(nwEnv_ahmed->mailboxHandles.mailbox_handles_list), nwHndl_ahmed );
-    gs_pubAlive_ahmed[nwIdx_ahmed] = 1;
-    LIST_INSERT_TAIL( &mailbox_list, nwBox_ahmed );
-    release_kspinlock( &(nwEnv_ahmed->mailboxHandles.handleslock) );
-    release_kspinlock( &(nwBox_ahmed->lk) );
-    release_kspinlock( &gs_boxListLk_ahmed );
+  nwKicHndl->mailboxVA = (uint32)nwKicBox;
+  nwKicHndl->connectionType = MB_OWNER;
+  LIST_INSERT_TAIL(&(nwKicEnv->mailboxHandles.mailbox_handles_list), nwKicHndl);
+  pubKicAlive[nwKicIdx] = 1;
+  LIST_INSERT_TAIL(&mailbox_list, nwKicBox);
+  release_kspinlock(&(nwKicEnv->mailboxHandles.handleslock));
+  release_kspinlock(&(nwKicBox->lk));
+  release_kspinlock(&boxKicListLk);
 
-    return (int)((uint32)nwHndl_ahmed & 0x7FFFFFFF);
+  return (int)((uint32)nwKicHndl & 0x7FFFFFFF);
 }
 
 int sys_ipc_delete_mailbox(uint32 mailboxHandle)
 {
-	//TODO: [PROJECT'26.IM#5] IPC#2 - [2] sys_ipc_delete_mailbox
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_delete_mailbox() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#5] IPC#2 - [2] sys_ipc_delete_mailbox
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_delete_mailbox() is not implemented yet...!!");
 
-    struct Mailbox* rmBox_ahmed = NULL;
-    int rmRes_ahmed = ipc_get_mailbox( mailboxHandle, &rmBox_ahmed, MB_OWNER );
+  struct Mailbox *rmKicBox = NULL;
+  int rmKicRes = ipc_get_mailbox(mailboxHandle, &rmKicBox, MB_OWNER);
 
-    if( rmRes_ahmed < 0 )
-        return rmRes_ahmed;
+  if (rmKicRes < 0)
+    return rmKicRes;
 
-    return wipePubBox_ahmed( rmBox_ahmed );
+  return wipeKicPubBox(rmKicBox);
 }
 
 int sys_ipc_connect(uint32 ownerID, char *mailboxName, uint8 connectType)
 {
-	//TODO: [PROJECT'26.IM#5] IPC#2 - [3] sys_ipc_connect
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_connect() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#5] IPC#2 - [3] sys_ipc_connect
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_connect() is not implemented yet...!!");
 
-    struct Env* cnEnv_ahmed = get_cpu_proc();
+  struct Env *cnKicEnv = get_cpu_proc();
 
-    if( cnEnv_ahmed == NULL )
-        return E_MB_INV_REQUEST;
-    if( connectType != MB_SENDER && connectType != MB_RECEIVER )
-        return E_MB_INV_REQUEST;
-    char cnName_ahmed[NAMELEN];
-    if( takeBoxName_ahmed( mailboxName, cnName_ahmed ) < 0 )
-        return E_MB_INV_REQUEST;
-    acquire_kspinlock( &gs_boxListLk_ahmed );
-    if( gs_boxListLk_ahmed.name[0] == 0 )
-        strcpy( gs_boxListLk_ahmed.name, "public mailbox list lk" );
-    struct Mailbox* cnBox_ahmed = NULL;
-    struct Mailbox* cnSeekIt_ahmed = NULL;
-    LIST_FOREACH( cnSeekIt_ahmed, &mailbox_list, Mailbox )
+  if (cnKicEnv == NULL)
+    return E_MB_INV_REQUEST;
+  if (connectType != MB_SENDER && connectType != MB_RECEIVER)
+    return E_MB_INV_REQUEST;
+  char cnKicName[NAMELEN];
+  if (takeKicBoxName(mailboxName, cnKicName) < 0)
+    return E_MB_INV_REQUEST;
+  acquire_kspinlock(&boxKicListLk);
+  if (boxKicListLk.name[0] == 0)
+    strcpy(boxKicListLk.name, "public mailbox list lk");
+  struct Mailbox *cnKicBox = NULL;
+  struct Mailbox *cnKicSeekIt = NULL;
+  LIST_FOREACH(cnKicSeekIt, &mailbox_list, Mailbox)
+  {
+    if (cnKicSeekIt->ownerID == ownerID && strcmp(cnKicSeekIt->name, cnKicName) == 0)
     {
-        if( cnSeekIt_ahmed->ownerID == ownerID && strcmp( cnSeekIt_ahmed->name, cnName_ahmed ) == 0 )
-        {
-            cnBox_ahmed = cnSeekIt_ahmed;
-            break;
-        }
+      cnKicBox = cnKicSeekIt;
+      break;
     }
-    if( cnBox_ahmed == NULL )
-    {
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_MB_NOT_EXIST;
-    }
-    if( cnBox_ahmed->ownerID == cnEnv_ahmed->env_id )
-    {
-        release_kspinlock( &gs_boxListLk_ahmed );
-        return E_MB_INV_REQUEST;
-    }
+  }
+  if (cnKicBox == NULL)
+  {
+    release_kspinlock(&boxKicListLk);
+    return E_MB_NOT_EXIST;
+  }
+  if (cnKicBox->ownerID == cnKicEnv->env_id)
+  {
+    release_kspinlock(&boxKicListLk);
+    return E_MB_INV_REQUEST;
+  }
 
-    acquire_kspinlock( &(cnBox_ahmed->lk) );
-    release_kspinlock( &gs_boxListLk_ahmed );
-    acquire_kspinlock( &(cnEnv_ahmed->mailboxHandles.handleslock) );
-    if( hndlByBox_ahmed( cnEnv_ahmed, cnBox_ahmed, 0 ) != NULL )
-    {
-        release_kspinlock( &(cnEnv_ahmed->mailboxHandles.handleslock) );
-        release_kspinlock( &(cnBox_ahmed->lk) );
-        return E_MB_ENV_CONNECTED;
-    }
+  acquire_kspinlock(&(cnKicBox->lk));
+  release_kspinlock(&boxKicListLk);
+  acquire_kspinlock(&(cnKicEnv->mailboxHandles.handleslock));
+  if (hndlKicByBox(cnKicEnv, cnKicBox, 0) != NULL)
+  {
+    release_kspinlock(&(cnKicEnv->mailboxHandles.handleslock));
+    release_kspinlock(&(cnKicBox->lk));
+    return E_MB_ENV_CONNECTED;
+  }
 
-    for( int cnOldSndIt_ahmed = 0; cnOldSndIt_ahmed < MB_MAX_SENDERS; cnOldSndIt_ahmed++ )
+  for (int cnKicOldSndIt = 0; cnKicOldSndIt < MB_MAX_SENDERS; cnKicOldSndIt++)
+  {
+    if (cnKicBox->senders[cnKicOldSndIt] == cnKicEnv->env_id)
+      cnKicBox->senders[cnKicOldSndIt] = 0;
+  }
+  for (int cnKicOldRcvIt = 0; cnKicOldRcvIt < MB_MAX_RECEIVERS; cnKicOldRcvIt++)
+  {
+    if (cnKicBox->receivers[cnKicOldRcvIt] == cnKicEnv->env_id)
+      cnKicBox->receivers[cnKicOldRcvIt] = 0;
+  }
+  if (LIST_SIZE(&(cnKicEnv->mailboxHandles.mailbox_handles_list)) >= MB_MAX_HANDLES)
+  {
+    release_kspinlock(&(cnKicEnv->mailboxHandles.handleslock));
+    release_kspinlock(&(cnKicBox->lk));
+    return E_MB_HANDLES_FULL;
+  }
+  uint32 *cnKicList = (connectType == MB_SENDER) ? cnKicBox->senders : cnKicBox->receivers;
+  int cnKicCap = (connectType == MB_SENDER) ? MB_MAX_SENDERS : MB_MAX_RECEIVERS;
+  int cnKicSpot = -1;
+  for (int cnKicSpotIt = 0; cnKicSpotIt < cnKicCap; cnKicSpotIt++)
+  {
+    if (cnKicList[cnKicSpotIt] == 0)
     {
-        if( cnBox_ahmed->senders[cnOldSndIt_ahmed] == cnEnv_ahmed->env_id ) cnBox_ahmed->senders[cnOldSndIt_ahmed] = 0;
+      cnKicSpot = cnKicSpotIt;
+      break;
     }
-    for( int cnOldRcvIt_ahmed = 0; cnOldRcvIt_ahmed < MB_MAX_RECEIVERS; cnOldRcvIt_ahmed++ )
-    {
-        if( cnBox_ahmed->receivers[cnOldRcvIt_ahmed] == cnEnv_ahmed->env_id ) cnBox_ahmed->receivers[cnOldRcvIt_ahmed] = 0;
-    }
-    if( LIST_SIZE( &(cnEnv_ahmed->mailboxHandles.mailbox_handles_list) ) >= MB_MAX_HANDLES )
-    {
-        release_kspinlock( &(cnEnv_ahmed->mailboxHandles.handleslock) );
-        release_kspinlock( &(cnBox_ahmed->lk) );
-        return E_MB_HANDLES_FULL;
-    }
-    uint32* cnList_ahmed = (connectType == MB_SENDER) ? cnBox_ahmed->senders : cnBox_ahmed->receivers;
-    int cnCap_ahmed = (connectType == MB_SENDER) ? MB_MAX_SENDERS : MB_MAX_RECEIVERS;
-    int cnSpot_ahmed = -1;
-    for( int cnSpotIt_ahmed = 0; cnSpotIt_ahmed < cnCap_ahmed; cnSpotIt_ahmed++ )
-    {
-        if( cnList_ahmed[cnSpotIt_ahmed] == 0 )
-        {
-        cnSpot_ahmed = cnSpotIt_ahmed; break; }
-    }
-    if( cnSpot_ahmed < 0 )
-    {
-        release_kspinlock( &(cnEnv_ahmed->mailboxHandles.handleslock) );
-        release_kspinlock( &(cnBox_ahmed->lk) );
-        return E_MB_INV_REQUEST;
-    }
+  }
+  if (cnKicSpot < 0)
+  {
+    release_kspinlock(&(cnKicEnv->mailboxHandles.handleslock));
+    release_kspinlock(&(cnKicBox->lk));
+    return E_MB_INV_REQUEST;
+  }
 
-    struct MailboxHandle* cnHndl_ahmed = allocate_mailbox_handle( cnEnv_ahmed );
-    if( cnHndl_ahmed == NULL )
-    {
-        release_kspinlock( &(cnEnv_ahmed->mailboxHandles.handleslock) );
-        release_kspinlock( &(cnBox_ahmed->lk) );
-        return E_MB_HANDLES_FULL;
-    }
-    cnList_ahmed[cnSpot_ahmed] = cnEnv_ahmed->env_id;
-    cnHndl_ahmed->mailboxVA = (uint32)cnBox_ahmed;
-    cnHndl_ahmed->connectionType = connectType;
-    LIST_INSERT_TAIL( &(cnEnv_ahmed->mailboxHandles.mailbox_handles_list), cnHndl_ahmed );
-    release_kspinlock( &(cnEnv_ahmed->mailboxHandles.handleslock) );
-    release_kspinlock( &(cnBox_ahmed->lk) );
+  struct MailboxHandle *cnKicHndl = allocate_mailbox_handle(cnKicEnv);
+  if (cnKicHndl == NULL)
+  {
+    release_kspinlock(&(cnKicEnv->mailboxHandles.handleslock));
+    release_kspinlock(&(cnKicBox->lk));
+    return E_MB_HANDLES_FULL;
+  }
+  cnKicList[cnKicSpot] = cnKicEnv->env_id;
+  cnKicHndl->mailboxVA = (uint32)cnKicBox;
+  cnKicHndl->connectionType = connectType;
+  LIST_INSERT_TAIL(&(cnKicEnv->mailboxHandles.mailbox_handles_list), cnKicHndl);
+  release_kspinlock(&(cnKicEnv->mailboxHandles.handleslock));
+  release_kspinlock(&(cnKicBox->lk));
 
-    return (int)((uint32)cnHndl_ahmed & 0x7FFFFFFF);
+  return (int)((uint32)cnKicHndl & 0x7FFFFFFF);
 }
 
 int sys_ipc_disconnect(uint32 mailboxHandle)
 {
-	//TODO: [PROJECT'26.IM#5] IPC#2 - [4] sys_ipc_disconnect
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_disconnect() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#5] IPC#2 - [4] sys_ipc_disconnect
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_disconnect() is not implemented yet...!!");
 
-    struct Env* dcEnv_ahmed = get_cpu_proc();
+  struct Env *dcKicEnv = get_cpu_proc();
 
-    if( dcEnv_ahmed == NULL )
-        return E_MB_NOT_EXIST;
-    acquire_kspinlock( &(dcEnv_ahmed->mailboxHandles.handleslock) );
-    struct MailboxHandle* dcHndl_ahmed = hndlByVal_ahmed( dcEnv_ahmed, mailboxHandle );
-    if( dcHndl_ahmed == NULL )
+  if (dcKicEnv == NULL)
+    return E_MB_NOT_EXIST;
+  acquire_kspinlock(&(dcKicEnv->mailboxHandles.handleslock));
+  struct MailboxHandle *dcKicHndl = hndlKicByVal(dcKicEnv, mailboxHandle);
+  if (dcKicHndl == NULL)
+  {
+    release_kspinlock(&(dcKicEnv->mailboxHandles.handleslock));
+    return E_MB_NOT_EXIST;
+  }
+  uint8 dcKicRole = dcKicHndl->connectionType;
+  release_kspinlock(&(dcKicEnv->mailboxHandles.handleslock));
+
+  if (dcKicRole == MB_OWNER)
+    return E_MB_INV_REQUEST;
+  struct Mailbox *dcKicBox = NULL;
+  int dcKicRes = ipc_get_mailbox(mailboxHandle, &dcKicBox, dcKicRole);
+  if (dcKicRes < 0)
+    return dcKicRes;
+  int dcKicIdx = pubKicIdx(dcKicBox);
+  if (dcKicIdx < 0)
+    return E_MB_NOT_EXIST;
+
+  acquire_kspinlock(&(dcKicBox->lk));
+  dcKicRes = pubKicMayUse(dcKicBox, dcKicIdx, dcKicEnv, dcKicRole);
+  if (dcKicRes == 0)
+  {
+    uint32 *dcKicList = (dcKicRole == MB_SENDER) ? dcKicBox->senders : dcKicBox->receivers;
+    int dcKicCap = (dcKicRole == MB_SENDER) ? MB_MAX_SENDERS : MB_MAX_RECEIVERS;
+    for (int dcKicIt = 0; dcKicIt < dcKicCap; dcKicIt++)
     {
-        release_kspinlock( &(dcEnv_ahmed->mailboxHandles.handleslock) );
-        return E_MB_NOT_EXIST;
+      if (dcKicList[dcKicIt] == dcKicEnv->env_id)
+        dcKicList[dcKicIt] = 0;
     }
-    uint8 dcRole_ahmed = dcHndl_ahmed->connectionType;
-    release_kspinlock( &(dcEnv_ahmed->mailboxHandles.handleslock) );
-
-    if( dcRole_ahmed == MB_OWNER )
-        return E_MB_INV_REQUEST;
-    struct Mailbox* dcBox_ahmed = NULL;
-    int dcRes_ahmed = ipc_get_mailbox( mailboxHandle, &dcBox_ahmed, dcRole_ahmed );
-    if( dcRes_ahmed < 0 )
-        return dcRes_ahmed;
-    int dcIdx_ahmed = pubIdx_ahmed( dcBox_ahmed );
-    if( dcIdx_ahmed < 0 )
-        return E_MB_NOT_EXIST;
-
-    acquire_kspinlock( &(dcBox_ahmed->lk) );
-    dcRes_ahmed = pubMayUse_ahmed( dcBox_ahmed, dcIdx_ahmed, dcEnv_ahmed, dcRole_ahmed );
-    if( dcRes_ahmed == 0 )
+    acquire_kspinlock(&(dcKicEnv->mailboxHandles.handleslock));
+    struct MailboxHandle *dcKicDropHndl = hndlKicByBox(dcKicEnv, dcKicBox, dcKicRole);
+    if (dcKicDropHndl != NULL)
     {
-        uint32* dcList_ahmed = (dcRole_ahmed == MB_SENDER) ? dcBox_ahmed->senders : dcBox_ahmed->receivers;
-        int dcCap_ahmed = (dcRole_ahmed == MB_SENDER) ? MB_MAX_SENDERS : MB_MAX_RECEIVERS;
-        for( int dcIt_ahmed = 0; dcIt_ahmed < dcCap_ahmed; dcIt_ahmed++ )
-        {
-            if( dcList_ahmed[dcIt_ahmed] == dcEnv_ahmed->env_id ) dcList_ahmed[dcIt_ahmed] = 0;
-        }
-        acquire_kspinlock( &(dcEnv_ahmed->mailboxHandles.handleslock) );
-        struct MailboxHandle* dcDropHndl_ahmed = hndlByBox_ahmed( dcEnv_ahmed, dcBox_ahmed, dcRole_ahmed );
-        if( dcDropHndl_ahmed != NULL )
-        {
-            LIST_REMOVE( &(dcEnv_ahmed->mailboxHandles.mailbox_handles_list), dcDropHndl_ahmed );
-            free_mailbox_handle( dcEnv_ahmed, dcDropHndl_ahmed );
-        }
-        release_kspinlock( &(dcEnv_ahmed->mailboxHandles.handleslock) );
+      LIST_REMOVE(&(dcKicEnv->mailboxHandles.mailbox_handles_list), dcKicDropHndl);
+      free_mailbox_handle(dcKicEnv, dcKicDropHndl);
     }
-    release_kspinlock( &(dcBox_ahmed->lk) );
-    return dcRes_ahmed;
+    release_kspinlock(&(dcKicEnv->mailboxHandles.handleslock));
+  }
+  release_kspinlock(&(dcKicBox->lk));
+  return dcKicRes;
 }
 
 int sys_ipc_broadcast(uint32 destMailboxHandle, struct Message *msg)
 {
-	//TODO: [PROJECT'26.IM#5] IPC#2 - [7] sys_ipc_broadcast
-	//Your code is here
-	//Comment the following line
-	//panic("sys_ipc_broadcast() is not implemented yet...!!");
+  // TODO: [PROJECT'26.IM#5] IPC#2 - [7] sys_ipc_broadcast
+  // Your code is here
+  // Comment the following line
+  // panic("sys_ipc_broadcast() is not implemented yet...!!");
 
-    struct Env* bcEnv_ahmed = get_cpu_proc();
+  struct Env *bcKicEnv = get_cpu_proc();
 
-    if( bcEnv_ahmed == NULL || !msgPtrOk_hany( msg ) )
-        return E_MB_INV_MSG;
-    uint32 bcFrom_ahmed = msg->senderID;
-    uint32 bcTo_ahmed = msg->receiverID;
-    uint8 bcKind_ahmed = msg->type;
-    uint16 bcLen_ahmed = 0;
-    uint8 bcBody_ahmed[MSG_MAX_SIZE];
-    if( bcKind_ahmed < MSG_DATA || bcKind_ahmed > MSG_SHR_MEM )
-        return E_MB_INV_MSG;
-    if( bcKind_ahmed == MSG_DATA )
+  if (bcKicEnv == NULL || !msgKicPtrOk(msg))
+    return E_MB_INV_MSG;
+  uint32 bcKicFrom = msg->senderID;
+  uint32 bcKicTo = msg->receiverID;
+  uint8 bcKicKind = msg->type;
+  uint16 bcKicLen = 0;
+  uint8 bcKicBody[MSG_MAX_SIZE];
+  if (bcKicKind < MSG_DATA || bcKicKind > MSG_SHR_MEM)
+    return E_MB_INV_MSG;
+  if (bcKicKind == MSG_DATA)
+  {
+    bcKicLen = msg->length;
+    if (bcKicLen > MSG_MAX_SIZE)
+      return E_MB_INV_MSG;
+    memcpy(bcKicBody, msg->data, bcKicLen);
+  }
+  if (bcKicFrom != bcKicEnv->env_id || bcKicTo != UINT_MAX)
+    return E_MB_INV_MSG;
+
+  struct Mailbox *bcKicBox = NULL;
+  int bcKicRes = ipc_get_mailbox(destMailboxHandle, &bcKicBox, MB_SENDER);
+  if (bcKicRes < 0)
+    return bcKicRes;
+  int bcKicIdx = pubKicIdx(bcKicBox);
+  if (bcKicIdx < 0)
+    return E_MB_NOT_EXIST;
+  uint32 bcKicIds[MB_MAX_RECEIVERS];
+  int bcKicCnt = 0;
+  acquire_kspinlock(&(bcKicBox->lk));
+  bcKicRes = pubKicMayUse(bcKicBox, bcKicIdx, bcKicEnv, MB_SENDER);
+  if (bcKicRes == 0)
+  {
+    for (int bcKicGatherIt = 0; bcKicGatherIt < MB_MAX_RECEIVERS; bcKicGatherIt++)
     {
-        bcLen_ahmed = msg->length;
-        if( bcLen_ahmed > MSG_MAX_SIZE )
-            return E_MB_INV_MSG;
-        memcpy( bcBody_ahmed, msg->data, bcLen_ahmed );
+      if (bcKicBox->receivers[bcKicGatherIt] != 0)
+        bcKicIds[bcKicCnt++] = bcKicBox->receivers[bcKicGatherIt];
     }
-    if( bcFrom_ahmed != bcEnv_ahmed->env_id || bcTo_ahmed != UINT_MAX )
-        return E_MB_INV_MSG;
+  }
+  release_kspinlock(&(bcKicBox->lk));
+  if (bcKicRes < 0)
+    return bcKicRes;
 
-    struct Mailbox* bcBox_ahmed = NULL;
-    int bcRes_ahmed = ipc_get_mailbox( destMailboxHandle, &bcBox_ahmed, MB_SENDER );
-    if( bcRes_ahmed < 0 )
-        return bcRes_ahmed;
-    int bcIdx_ahmed = pubIdx_ahmed( bcBox_ahmed );
-    if( bcIdx_ahmed < 0 )
-        return E_MB_NOT_EXIST;
-    uint32 bcIds_ahmed[MB_MAX_RECEIVERS];
-    int bcCnt_ahmed = 0;
-    acquire_kspinlock( &(bcBox_ahmed->lk) );
-    bcRes_ahmed = pubMayUse_ahmed( bcBox_ahmed, bcIdx_ahmed, bcEnv_ahmed, MB_SENDER );
-    if( bcRes_ahmed == 0 )
+  int bcKicMissed = 0;
+  for (int bcKicSendIt = 0; bcKicSendIt < bcKicCnt; bcKicSendIt++)
+  {
+    struct Env *bcKicPeer = NULL;
+    if (envid2env(bcKicIds[bcKicSendIt], &bcKicPeer, 0) < 0 || bcKicPeer == NULL)
+      continue;
+    acquire_kspinlock(&(bcKicPeer->mailboxHandles.handleslock));
+    int bcKicStillOn = (hndlKicByBox(bcKicPeer, bcKicBox, MB_RECEIVER) != NULL);
+    release_kspinlock(&(bcKicPeer->mailboxHandles.handleslock));
+    if (!bcKicStillOn)
+      continue;
+    int bcKicPeerSlot = prvKicSlot(bcKicPeer);
+    struct Mailbox *bcKicPeerBox = bcKicPeer->myMailBox;
+    if (bcKicPeerSlot < 0 || bcKicPeerBox == NULL)
     {
-        for( int bcGatherIt_ahmed = 0; bcGatherIt_ahmed < MB_MAX_RECEIVERS; bcGatherIt_ahmed++ )
-        {
-            if( bcBox_ahmed->receivers[bcGatherIt_ahmed] != 0 )
-                bcIds_ahmed[bcCnt_ahmed++] = bcBox_ahmed->receivers[bcGatherIt_ahmed];
-        }
-    }
-    release_kspinlock( &(bcBox_ahmed->lk) );
-    if( bcRes_ahmed < 0 )
-        return bcRes_ahmed;
-
-    int bcMissed_ahmed = 0;
-    for( int bcSendIt_ahmed = 0; bcSendIt_ahmed < bcCnt_ahmed; bcSendIt_ahmed++ )
-    {
-        struct Env* bcPeer_ahmed = NULL;
-        if( envid2env( bcIds_ahmed[bcSendIt_ahmed], &bcPeer_ahmed, 0 ) < 0 || bcPeer_ahmed == NULL )
-            continue;
-        acquire_kspinlock( &(bcPeer_ahmed->mailboxHandles.handleslock) );
-        int bcStillOn_ahmed = (hndlByBox_ahmed( bcPeer_ahmed, bcBox_ahmed, MB_RECEIVER ) != NULL);
-        release_kspinlock( &(bcPeer_ahmed->mailboxHandles.handleslock) );
-        if( !bcStillOn_ahmed )
-            continue;
-        int bcPeerSlot_ahmed = prvSlot_hany( bcPeer_ahmed );
-        struct Mailbox* bcPeerBox_ahmed = bcPeer_ahmed->myMailBox;
-        if( bcPeerSlot_ahmed < 0 || bcPeerBox_ahmed == NULL )
-        {
-            bcMissed_ahmed++;
-            continue;
-        }
-
-        struct Message* bcCopy_ahmed = kmalloc( sizeof( struct Message ) );
-        if( bcCopy_ahmed == NULL )
-        {
-            bcMissed_ahmed++;
-            continue;
-        }
-        memset( bcCopy_ahmed, 0, sizeof( struct Message ) );
-        bcCopy_ahmed->senderID = bcFrom_ahmed;
-        bcCopy_ahmed->receiverID = bcTo_ahmed;
-        bcCopy_ahmed->type = bcKind_ahmed;
-        if( bcKind_ahmed == MSG_DATA )
-        {
-            memcpy( bcCopy_ahmed->data, bcBody_ahmed, bcLen_ahmed );
-            bcCopy_ahmed->length = bcLen_ahmed;
-        }
-        acquire_kspinlock( &(bcPeerBox_ahmed->lk) );
-        if( gs_prvAlive_hany[bcPeerSlot_ahmed] && bcPeer_ahmed->myMailBox == bcPeerBox_ahmed && bcPeerBox_ahmed->msgsCnt < bcPeerBox_ahmed->msgsMaxCnt )
-        {
-            LIST_INSERT_TAIL( &(bcPeerBox_ahmed->messages), bcCopy_ahmed );
-            bcPeerBox_ahmed->msgsCnt++;
-            wakeup_one( &(bcPeerBox_ahmed->blockedReceivers) );
-            bcCopy_ahmed = NULL;
-        }
-        release_kspinlock( &(bcPeerBox_ahmed->lk) );
-        if( bcCopy_ahmed != NULL )
-        {
-            kfree( bcCopy_ahmed );
-            bcMissed_ahmed++;
-        }
+      bcKicMissed++;
+      continue;
     }
 
-    return bcMissed_ahmed;
+    struct Message *bcKicCopy = kmalloc(sizeof(struct Message));
+    if (bcKicCopy == NULL)
+    {
+      bcKicMissed++;
+      continue;
+    }
+    memset(bcKicCopy, 0, sizeof(struct Message));
+    bcKicCopy->senderID = bcKicFrom;
+    bcKicCopy->receiverID = bcKicTo;
+    bcKicCopy->type = bcKicKind;
+    if (bcKicKind == MSG_DATA)
+    {
+      memcpy(bcKicCopy->data, bcKicBody, bcKicLen);
+      bcKicCopy->length = bcKicLen;
+    }
+    acquire_kspinlock(&(bcKicPeerBox->lk));
+    if (prvKicAlive[bcKicPeerSlot] && bcKicPeer->myMailBox == bcKicPeerBox && bcKicPeerBox->msgsCnt < bcKicPeerBox->msgsMaxCnt)
+    {
+      LIST_INSERT_TAIL(&(bcKicPeerBox->messages), bcKicCopy);
+      bcKicPeerBox->msgsCnt++;
+      wakeup_one(&(bcKicPeerBox->blockedReceivers));
+      bcKicCopy = NULL;
+    }
+    release_kspinlock(&(bcKicPeerBox->lk));
+    if (bcKicCopy != NULL)
+    {
+      kfree(bcKicCopy);
+      bcKicMissed++;
+    }
+  }
+
+  return bcKicMissed;
 }

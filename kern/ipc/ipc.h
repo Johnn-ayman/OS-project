@@ -14,35 +14,35 @@
 #include <kern/conc/kspinlock.h>
 
 /******************************************************************************/
-//TODO: [PROJECT'26.IM#4] IPC#1 - [0] GIVEN DATA
-//TODO: [PROJECT'26.IM#5] IPC#2 - [0] GIVEN DATA
+// TODO: [PROJECT'26.IM#4] IPC#1 - [0] GIVEN DATA
+// TODO: [PROJECT'26.IM#5] IPC#2 - [0] GIVEN DATA
 /*Mail Box Data Structure*/
 struct Mailbox
 {
-	uint32 ownerID;					//Env ID of the owner
-	char name[NAMELEN];				//Name of mailbox
-	struct MessagesList messages;	//List of messages
-	int msgsCnt;					//Actual number of messages
-	int msgsMaxCnt;					//Mailbox capacity
-	uint32 senders[MB_MAX_SENDERS];	//Env ID of all registered (connected) senders
-	uint32 receivers[MB_MAX_RECEIVERS];//Env ID of all registered (connected) receivers
-	struct Channel blockedSenders;	//Queue of blocked senders
-	struct Channel blockedReceivers;//Queue of blocked receivers
-	struct kspinlock lk;			//Lock to protect the mailbox
-	/*linked list links*/
-	LIST_ENTRY(Mailbox) prev_next_info;
+  uint32 ownerID;                     // Env ID of the owner
+  char name[NAMELEN];                 // Name of mailbox
+  struct MessagesList messages;       // List of messages
+  int msgsCnt;                        // Actual number of messages
+  int msgsMaxCnt;                     // Mailbox capacity
+  uint32 senders[MB_MAX_SENDERS];     // Env ID of all registered (connected) senders
+  uint32 receivers[MB_MAX_RECEIVERS]; // Env ID of all registered (connected) receivers
+  struct Channel blockedSenders;      // Queue of blocked senders
+  struct Channel blockedReceivers;    // Queue of blocked receivers
+  struct kspinlock lk;                // Lock to protect the mailbox
+  /*linked list links*/
+  LIST_ENTRY(Mailbox)
+  prev_next_info;
 } __attribute__((packed));
 LIST_HEAD(MailBoxList, Mailbox);
 struct MailBoxList mailbox_list;
 /******************************************************************************/
 
-struct MailboxHandle* allocate_mailbox_handle(struct Env* e);
-void free_mailbox_handle(struct Env* e, struct MailboxHandle* mailboxHandle);
+struct MailboxHandle *allocate_mailbox_handle(struct Env *e);
+void free_mailbox_handle(struct Env *e, struct MailboxHandle *mailboxHandle);
 
 /*Kernel IPC Functions*/
 int ipc_create_env_mailbox(struct Env *e, uint32 size);
 int ipc_delete_env_mailbox(struct Env *e);
-int wipeEnvBoxes_ahmedB(struct Env *quitEnv_ahmedB);
 int ipc_get_mailbox(uint32 mailboxHandle, struct Mailbox **mb, uint8 connectType);
 
 /*Kernel IPC System Calls*/

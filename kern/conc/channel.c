@@ -15,15 +15,15 @@
 //==================================================================================//
 //============================== GIVEN FUNCTIONS ===================================//
 //==================================================================================//
-//TODO: [PROJECT'26.GM#4] BLOCKING - [0] GIVEN FUNCTIONS
+// TODO: [PROJECT'26.GM#4] BLOCKING - [0] GIVEN FUNCTIONS
 //===============================
 // 1) INITIALIZE THE CHANNEL:
 //===============================
 // initialize its lock & queue
 void init_channel(struct Channel *chan, char *name)
 {
-	strcpy(chan->name, name);
-	init_queue(&(chan->queue));
+  strcpy(chan->name, name);
+  init_queue(&(chan->queue));
 }
 /************************************************************************************/
 
@@ -36,24 +36,24 @@ void init_channel(struct Channel *chan, char *name)
 // Atomically release lock and sleep on chan.
 // Reacquires lock when awakened.
 // Ref: xv6-x86 OS code
-void sleep(struct Channel *chan, struct kspinlock* lk)
+void sleep(struct Channel *chan, struct kspinlock *lk)
 {
-	//TODO: [PROJECT'26.GM#4] BLOCKING - [13] Channel sleep
-	//Your code is here
-	//Comment the following line
-	//panic("sleep() is not implemented yet...!!");
+  // TODO: [PROJECT'26.GM#4] BLOCKING - [13] Channel sleep
+  // Your code is here
+  // Comment the following line
+  // panic("sleep() is not implemented yet...!!");
 
-	struct Env* dozer_hany = get_cpu_proc();
+  struct Env *dozerCnl = get_cpu_proc();
 
-	acquire_kspinlock(&ProcessQueues.qlock);
-	release_kspinlock(lk);
+  acquire_kspinlock(&ProcessQueues.qlock);
+  release_kspinlock(lk);
 
-	dozer_hany->env_status = ENV_BLOCKED;
-	enqueue(&(chan->queue), dozer_hany);
-	sched();
+  dozerCnl->env_status = ENV_BLOCKED;
+  enqueue(&(chan->queue), dozerCnl);
+  sched();
 
-	release_kspinlock(&ProcessQueues.qlock);
-	acquire_kspinlock(lk);
+  release_kspinlock(&ProcessQueues.qlock);
+  acquire_kspinlock(lk);
 }
 
 //==================================================
@@ -65,25 +65,28 @@ void sleep(struct Channel *chan, struct kspinlock* lk)
 // chan MUST be of type "struct Env_Queue" to hold the blocked processes
 void wakeup_one(struct Channel *chan)
 {
-	//TODO: [PROJECT'26.GM#4] BLOCKING - [14] Channel wakeup_one
-	//Your code is here
-	//Comment the following line
-	//panic("wakeup_one() is not implemented yet...!!");
+  // TODO: [PROJECT'26.GM#4] BLOCKING - [14] Channel wakeup_one
+  // Your code is here
+  // Comment the following line
+  // panic("wakeup_one() is not implemented yet...!!");
 
-	bool oneHadLk_hany = holding_kspinlock(&ProcessQueues.qlock);
+  bool oneCnlHadLk = holding_kspinlock(&ProcessQueues.qlock);
 
-	if (!oneHadLk_hany) {
-		acquire_kspinlock(&ProcessQueues.qlock);
-	}
-	{
-		struct Env* oneWoken_hany = dequeue(&(chan->queue));
-		if (oneWoken_hany != NULL) {
-			sched_insert_ready(oneWoken_hany);
-		}
-	}
-	if (!oneHadLk_hany) {
-		release_kspinlock(&ProcessQueues.qlock);
-	}
+  if (!oneCnlHadLk)
+  {
+    acquire_kspinlock(&ProcessQueues.qlock);
+  }
+  {
+    struct Env *oneCnlWoken = dequeue(&(chan->queue));
+    if (oneCnlWoken != NULL)
+    {
+      sched_insert_ready(oneCnlWoken);
+    }
+  }
+  if (!oneCnlHadLk)
+  {
+    release_kspinlock(&ProcessQueues.qlock);
+  }
 }
 
 //====================================================
@@ -95,24 +98,26 @@ void wakeup_one(struct Channel *chan)
 // chan MUST be of type "struct Env_Queue" to hold the blocked processes
 void wakeup_all(struct Channel *chan)
 {
-	//TODO: [PROJECT'26.GM#4] BLOCKING - [15] Channel wakeup_all
-	//Your code is here
-	//Comment the following line
-	//panic("wakeup_all() is not implemented yet...!!");
+  // TODO: [PROJECT'26.GM#4] BLOCKING - [15] Channel wakeup_all
+  // Your code is here
+  // Comment the following line
+  // panic("wakeup_all() is not implemented yet...!!");
 
-	bool allHadLk_hany = holding_kspinlock(&ProcessQueues.qlock);
+  bool allCnlHadLk = holding_kspinlock(&ProcessQueues.qlock);
 
-	if (!allHadLk_hany) {
-		acquire_kspinlock(&ProcessQueues.qlock);
-	}
-	{
-		struct Env* wokenIt_hany;
-		while ((wokenIt_hany = dequeue(&(chan->queue))) != NULL) {
-			sched_insert_ready(wokenIt_hany);
-		}
-	}
-	if (!allHadLk_hany) {
-		release_kspinlock(&ProcessQueues.qlock);
-	}
+  if (!allCnlHadLk)
+  {
+    acquire_kspinlock(&ProcessQueues.qlock);
+  }
+  {
+    struct Env *wokenCnlIt;
+    while ((wokenCnlIt = dequeue(&(chan->queue))) != NULL)
+    {
+      sched_insert_ready(wokenCnlIt);
+    }
+  }
+  if (!allCnlHadLk)
+  {
+    release_kspinlock(&ProcessQueues.qlock);
+  }
 }
-
